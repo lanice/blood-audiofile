@@ -26,9 +26,17 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
   desktop, Controller and five-minute local/voice soaks passed. A rapid
   switch stall was fixed by releasing fully buffered fades at 56f4de4.
   Concurrent workers passed 10 repeats, single-CPU release and ASan.
+- c334e5d passed both Git consumer and packaged archive checks. The app
+  then gained a regression test and fix for timeouts behind stalled I/O.
+- 7bdad66 validates the full extensible WAVE declaration. 72a4576 tests
+  shifted Ogg granules. All 25 tests passed uncached in all five modes,
+  with clean check, lint and release builds. Independent PCM, 360 jumps
+  and all 110 measured seeks passed again. See BENCHMARKS.md for results
+  under concurrent load. This final handoff changes documentation only.
 
-Next verify this final Git revision with scripts/consumer, refresh the
-SirenSynth snapshot and record final packaged checks and soaks in the
-consumer. No implementation blocker. OS calls can delay cancellation.
-Owner review is required before any release. Temporary development logs
-and original independent reference data are in /tmp/ssaf.
+No implementation blocker. Kernel I/O can delay cancellation and joins.
+For each new revision run the README checks and scripts/consumer before
+refreshing SirenSynth. Its docs/audiofile-dependency.md and docs/native-audio.md
+record the packaging procedure and isolated verification. The next gate
+is owner review of the API, licensing and distribution. No publication
+or tagging without approval.
