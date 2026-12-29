@@ -14,3 +14,6 @@ Framed FLAC milestone passed check, lint, two tests and release example.
 Synthetic 68 MiB 24-bit stereo FLAC, 27,002,400 frames. Midpoint seek
 plus 960 frames read 720,896 bytes in 1.38 ms. No packet index.
 Next verify clean Git use, add WAV and streaming conversion.
+
+Clean temporary file:// Git consumer fetched, locked, checked, release-built
+and sought in long FLAC at d3590f1. WAV and malformed input tests pass (4/4).

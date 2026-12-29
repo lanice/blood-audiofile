@@ -2,7 +2,7 @@
 namespace audiofile
 
 @derive(Copy, Eq, Show)
-pub enum Format { Flac }
+pub enum Format { Flac, Wave }
 
 @derive(Copy, Eq, Show)
 pub enum Duration { Exact(u64), Estimated(u64), Unknown }
@@ -27,6 +27,7 @@ pub linear struct Stream {
 priv struct Reader {
     info: Info
     input: Input
+    wave: Option<Wave> = .None
     lossless: Option<Lossless> = .None
     pcm: Vec<f32> = []
     head: u64 = 0
@@ -65,8 +66,9 @@ pub fn open(path: str) -> Stream needs { std.sys.Fs } fails { Error } {
     if stat.len > 1u64 << 40 { fail .Limit }
     let src = Input { size: stat.len }
     let _ = ensure(mut src, fd, 4)?
-    if !src.bytes[0..4].eq(b"fLaC") { fail .Unsupported }
-    let reader = open_flac(move src, fd)?
+    let reader = if src.bytes[..4].eq(b"fLaC") { open_flac(move src, fd)? }
+        else if src.bytes[..4].eq(b"RIFF") { open_wave(move src, fd)? }
+        else { fail .Unsupported }
     if reader.info.channels < 1 || reader.info.channels > 2 ||
         (reader.info.rate != 44100 && reader.info.rate != 48000) { fail .Unsupported }
     Stream { fd, reader }
@@ -86,6 +88,7 @@ pub fn Stream.cancel(mut s: Stream) { s.reader.stopped = .Some(.Cancelled) }
 priv fn refill(mut r: Reader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails { Error } {
     r.pcm.clear()
     r.head = 0
+    if r.wave is .Some(w) { return next_wave(w, mut r.input, fd, mut r.pcm)? }
     let .Some(d) = std.mem.take(mut r.lossless) else { fail .Invalid }
     defer r.lossless = .Some(d)
     next_flac(mut d, mut r.input, fd, mut r.pcm)?
@@ -116,6 +119,7 @@ priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64) needs { std.sys.Fs } fai
     let frame = if r.info.duration is .Exact(n) { std.num.min(n, target) } else { target }
     r.pcm.clear()
     r.head = 0
+    if r.wave is .Some(w) { r.input.at = w.start + frame * w.stride; r.position = frame; return }
     let .Some(d) = std.mem.take(mut r.lossless) else { fail .Invalid }
     r.position = seek_flac(mut d, mut r.input, fd, frame)?
     r.lossless = .Some(d)

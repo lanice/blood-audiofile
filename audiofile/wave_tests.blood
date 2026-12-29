@@ -1,0 +1,57 @@
+namespace audiofile
+
+priv fn wave_file(rate: u32, n: u32) -> Vec<u8> {
+    let wav: Vec<u8> = []
+    wav.push_str("RIFF")
+    wav.push_u32_le(46 + n * 4)
+    wav.push_str("WAVEJUNK")
+    wav.push_u32_le(1)
+    wav.push_u16_le(0)
+    wav.push_str("fmt ")
+    wav.push_u32_le(16)
+    wav.push_u16_le(3)
+    wav.push_u16_le(1)
+    wav.push_u32_le(rate)
+    wav.push_u32_le(rate * 4)
+    wav.push_u16_le(4)
+    wav.push_u16_le(32)
+    wav.push_str("data")
+    wav.push_u32_le(n * 4)
+    for i in 0..n.to_u64() { wav.push_u32_le(((i % 71).to_f32() / 64.0f32).to_bits()) }
+    wav
+}
+
+test "float WAV skips padded chunks, sanitizes nonfinite values and preserves headroom" {
+    provide { std.sys.MemFs } {
+        let data = wave_file(48000, 71)
+        data[57] = 255
+        data[56] = 192
+        std.sys.Fs.write("sound", data)?
+        let s = open("sound")?
+        defer s.close()
+        assert s.read(2)? == [0.0f32, 0.015625f32]
+        assert s.seek(70)? == 70
+        assert s.read(2)? == [1.09375f32]
+        assert s.read(1)?.is_empty()
+        assert s.seek(std.u64.MAX)? == 71
+        assert s.seek(2)? == 2
+        assert s.read(1)? == [0.03125f32]
+    }
+}
+
+priv fn rejected(path: str) -> bool needs { std.sys.Fs } {
+    let s = open(path) ?? return true
+    s.close()
+    false
+}
+
+test "truncated WAV and a playlist disguised as audio fail on open" {
+    provide { std.sys.MemFs } {
+        let data = wave_file(44100, 10)
+        let _ = data.try_pop()
+        std.sys.Fs.write("short", data)?
+        assert rejected("short")
+        std.sys.Fs.write("list.wav", b"#EXTM3U\ntrack.wav".to_vec())?
+        assert rejected("list.wav")
+    }
+}
