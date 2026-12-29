@@ -78,10 +78,10 @@ priv fn find_page(mut src: Input, fd: std.os.Fd, start: u64) -> Option<Page> nee
     .None
 }
 
-priv fn last_page(mut src: Input, fd: std.os.Fd, serial: u32) -> Page needs { std.sys.Fs } fails { Error } {
-    src.at = src.size.saturating_sub(PAGE_LIMIT)
-    let i = ensure(mut src, fd, src.size - src.at)?
-    let data = src.bytes[i..]
+priv fn previous_page(mut src: Input, fd: std.os.Fd, end: u64) -> Page needs { std.sys.Fs } fails { Error } {
+    src.at = end.saturating_sub(PAGE_LIMIT)
+    let i = ensure(mut src, fd, end - src.at)?
+    let data = src.bytes[i..i + end - src.at]
     let attempts = 0u64
     let j = data.len()
     while j > 0 {
@@ -89,16 +89,14 @@ priv fn last_page(mut src: Input, fd: std.os.Fd, serial: u32) -> Page needs { st
         if data[j] != 79 || j + 5 > data.len() || !data[j..j + 5].eq(b"OggS\x00") { continue }
         if attempts >= 32 { fail .Limit }
         attempts += 1
-        if parse_page(data[j..], src.at + j) is .Some(p) && p.end == src.size {
-            if p.serial != serial || (p.flags & 4) == 0 || p.granule >= 1u64 << 52 { fail .Invalid }
+        if parse_page(data[j..], src.at + j) is .Some(p) && p.end == end {
             return p
         }
     }
     fail .Invalid
 }
 
-priv fn read_page(mut pages: Pages, mut src: Input, fd: std.os.Fd) needs { std.sys.Fs } fails { Error } {
-    if pages.last || src.at >= src.size { fail .Invalid }
+priv fn page_at(mut src: Input, fd: std.os.Fd) -> Page needs { std.sys.Fs } fails { Error } {
     let base = ensure(mut src, fd, 27)?
     let head = 27 + src.bytes[base + 26].to_u64()
     let i = ensure(mut src, fd, head)?
@@ -107,8 +105,17 @@ priv fn read_page(mut pages: Pages, mut src: Input, fd: std.os.Fd) needs { std.s
     let j = ensure(mut src, fd, size)?
     let data = src.bytes[j..j + size]
     let .Some(p) = parse_page(data, src.at) else { fail .Invalid }
+    p
+}
+
+priv fn read_page(mut pages: Pages, mut src: Input, fd: std.os.Fd, entry: bool = false) needs { std.sys.Fs } fails { Error } {
+    if pages.last || src.at >= src.size { fail .Invalid }
+    let p = page_at(mut src, fd)?
+    let j = src.at - src.start
+    let data = src.bytes[j..j + p.end - p.start]
+    let head = 27 + data[26].to_u64()
     if p.serial != pages.serial || p.seq != pages.seq || ((p.flags & 2) != 0) != (pages.seq == 0) ||
-        ((p.flags & 1) != 0) != !pages.pending.is_empty() { fail .Invalid }
+        (!entry && ((p.flags & 1) != 0) != !pages.pending.is_empty()) { fail .Invalid }
     pages.seq += 1
     pages.last = (p.flags & 4) != 0
     pages.granule = p.granule
@@ -132,4 +139,27 @@ priv fn batch(mut pages: Pages, mut src: Input, fd: std.os.Fd) needs { std.sys.F
         if !pages.packets.is_empty() { return }
     }
     fail .Limit
+}
+
+
+/// A continued packet may be the only completed packet on the chosen
+/// page. Recover its start so the Vorbis overlap primer is always whole.
+priv fn resume_pages(p: Page, mut src: Input, fd: std.os.Fd) -> Pages needs { std.sys.Fs } fails { Error } {
+    let start = p
+    for _ in 0..1024 {
+        if (start.flags & 1) == 0 { break }
+        if p.start - start.start > PACKET_LIMIT { fail .Limit }
+        start = previous_page(mut src, fd, start.start)?
+        if start.serial != p.serial { fail .Invalid }
+        if start.granule != std.u64.MAX { break }
+    }
+    if (start.flags & 1) != 0 && start.granule == std.u64.MAX { fail .Limit }
+    src.at = start.start
+    let pages = Pages { serial: p.serial, seq: start.seq }
+    // When starting one or more pages early, discard all complete
+    // packets on that earlier page, including any continued first one.
+    read_page(mut pages, mut src, fd, start.start != p.start)?
+    while src.at < p.end { read_page(mut pages, mut src, fd)? }
+    if src.at != p.end || pages.packets.is_empty() { fail .Invalid }
+    pages
 }

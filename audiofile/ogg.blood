@@ -57,8 +57,9 @@ priv fn open_ogg(move src: Input, fd: std.os.Fd) -> Reader needs { std.sys.Fs } 
     if !pages.pending.is_empty() || pages.last { fail .Invalid }
     let first = src.at
     let seq = pages.seq
-    let last = last_page(mut src, fd, serial)?
-    if last.seq < seq { fail .Invalid }
+    let end = src.size
+    let last = previous_page(mut src, fd, end)?
+    if last.serial != serial || (last.flags & 4) == 0 || last.granule >= 1u64 << 52 || last.seq < seq { fail .Invalid }
     src.at = first
     batch(mut pages, mut src, fd)?
     if pages.granule > last.granule { fail .Invalid }
@@ -152,24 +153,32 @@ priv fn seek_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, frame: u64, cancelle
     let low = g.first
     let high = src.size
     let anchor: Option<Page> = .None
+    // Bisect only while the interval is larger than a page. For the
+    // remaining window, read consecutive headers from a known boundary.
     while low < high && frame > warm {
         if cancelled() { fail .Cancelled }
-        let mid = (low + high) / 2
-        if find_page(mut src, fd, mid)? is .Some(p) && p.serial == g.pages.serial &&
-            p.granule <= target && p.flags == 0 && p.granule + g.bias >= g.zero {
-            anchor = .Some(p)
-            low = p.end
-        } else { high = mid }
+        let scan = high - low <= PAGE_LIMIT
+        let mid = if scan { low } else { (low + high) / 2 }
+        src.at = mid
+        let candidate = if scan { Option.Some(page_at(mut src, fd)?) } else { find_page(mut src, fd, mid)? }
+        let .Some(p) = candidate else { high = mid; continue }
+        for _ in 0..1024 {
+            if p.granule != std.u64.MAX { break }
+            if p.serial != g.pages.serial || p.end - mid > PAGE_LIMIT + PACKET_LIMIT { fail .Invalid }
+            src.at = p.end
+            p = page_at(mut src, fd)?
+        }
+        if p.serial != g.pages.serial || p.granule == std.u64.MAX || p.seq < g.seq { fail .Invalid }
+        if p.granule > target || (p.flags & 4) != 0 { high = mid; continue }
+        if p.granule + g.bias >= g.zero { anchor = .Some(p) }
+        low = p.end
     }
     if std.mem.take(mut g.opus) is .Some(d) { d.cut(); g.opus = .Some(d) }
     if std.mem.take(mut g.vorbis) is .Some(v) { v.cut(); g.vorbis = .Some(v) }
     let serial = g.pages.serial
     g.packet = 0
     if anchor is .Some(p) {
-        src.at = p.start
-        g.pages = Pages { serial, seq: p.seq }
-        read_page(mut g.pages, mut src, fd)?
-        if g.pages.packets.is_empty() { fail .Invalid }
+        g.pages = resume_pages(p, mut src, fd)?
         g.packet = g.pages.packets.len()
         if g.vorbis is .Some {
             let last = g.packet - 1
