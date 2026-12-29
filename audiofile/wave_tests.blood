@@ -140,6 +140,41 @@ test "signed PCM sign extension, frame offsets and channel order are independent
     }
 }
 
+test "extensible WAVE validates its extension size and subtype before reading stereo PCM or float" {
+    provide { std.sys.MemFs } {
+        for floating in [false, true] {
+            let bits = if floating { 32u16 } else { 24u16 }
+            let values = if floating { [0.25f32.to_bits(), (-0.75f32).to_bits()] } else { [0x40000000u32, 0xe0000000] }
+            let simple = signed_wave(44100, 2, bits, values)
+            let file: Vec<u8> = []
+            file.push_bytes(simple[..36])
+            file.put_u32_le(4, simple.len().to_u32() - 8 + 24)
+            file.put_u32_le(16, 40)
+            file.put_u16_le(20, 65534)
+            file.push_u16_le(22)
+            file.push_u16_le(bits)
+            file.push_u32_le(3)
+            file.push_u32_le(if floating { 3u32 } else { 1u32 })
+            file.push_bytes([0,0,16,0,128,0,0,170,0,56,155,113])
+            file.push_bytes(simple[36..])
+            std.sys.Fs.write("extensible", file)?
+            let stream = open("extensible")?
+            defer stream.close()
+            assert stream.info().duration == .Exact(1)
+            let samples = stream.read(2)?
+            if floating { assert samples == [0.25f32, -0.75f32] }
+            else { assert samples == [0.5f32, -0.25f32] }
+            file.put_u16_le(36, 23)
+            std.sys.Fs.write("short extension", file)?
+            assert inspect_error("short extension") == .Some(.Invalid)
+            file.put_u16_le(36, 22)
+            file[59] ^= 1
+            std.sys.Fs.write("bad subtype", file)?
+            assert inspect_error("bad subtype") == .Some(.Unsupported)
+        }
+    }
+}
+
 test "converted PCM follows an independent 48 kHz sine through noninteger phase and repeated jumps" {
     provide { std.sys.MemFs } {
         let data = wave_file(44100, 44100)
