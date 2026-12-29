@@ -1,0 +1,120 @@
+{
+  description = "Seekable local audio for Blood";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs =
+    { self, nixpkgs, ... }:
+    let
+      # Keep it the same as `toolchain` in workspace.blood. The hashes are those in the release's
+      # SHA256SUMS.txt, as `nix hash convert --hash-algo sha256 --to sri` gives them.
+      bloodVersion = "0.0.26";
+      bloodArchives = {
+        x86_64-linux = {
+          name = "linux-x86_64";
+          hash = "sha256-SNhVlUCDERKuNdVpnbmQ7sUXZWbu6OOsKVBf005iweY=";
+        };
+        aarch64-linux = {
+          name = "linux-arm64";
+          hash = "sha256-Xft1E8lRuAaqMsr2wr/t79B+UJVxY0Yk9fJwYq0hmHA=";
+        };
+        aarch64-darwin = {
+          name = "macos-arm64";
+          hash = "sha256-0FepiXMal11o2jIqXO5Ua3Lf9aBVOumn3wvzzb4r8Cg=";
+        };
+      };
+      # The released compiler, with the standard library beside it, where it looks for it.
+      blood =
+        pkgs:
+        let
+          archive = bloodArchives.${pkgs.stdenv.hostPlatform.system};
+        in
+        pkgs.stdenv.mkDerivation {
+          pname = "blood";
+          version = bloodVersion;
+          src = pkgs.fetchurl {
+            url = "https://github.com/anomalyco/blood/releases/download/v${bloodVersion}/blood-${bloodVersion}-${archive.name}.tar.gz";
+            inherit (archive) hash;
+          };
+          sourceRoot = ".";
+          nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.autoPatchelfHook;
+          dontBuild = true;
+          dontStrip = true;
+          installPhase = ''
+            runHook preInstall
+            root=$(dirname "$(find . -name std-store -type d)")
+            mkdir -p $out/bin $out/lib
+            cp -r "$root" $out/lib/blood
+            ln -s $out/lib/blood/blood $out/bin/blood
+            runHook postInstall
+          '';
+        };
+
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      compiler = blood pkgs;
+      tools = [
+        compiler
+        pkgs.llvmPackages_21.clang
+        pkgs.llvmPackages_21.lld
+      ];
+      cache = pkgs.stdenvNoCC.mkDerivation {
+        name = "audiofile-deps-${builtins.substring 0 12 (builtins.hashFile "sha256" ./package.lock)}";
+        src = self;
+        nativeBuildInputs = [
+          compiler
+          pkgs.cacert
+          pkgs.gitMinimal
+        ];
+        dontFixup = true;
+        outputHashMode = "recursive";
+        outputHash = "sha256-5ynFHkS7/Hjl3yzVHVYFOW5zlTPXpOjJ0fDwNVyc+gI=";
+        buildPhase = ''
+          export HOME=$TMPDIR BLOOD_PKG_CACHE=$TMPDIR/packages BLOOD_TOOLCHAIN=local
+          blood pkg fetch
+        '';
+        installPhase = ''
+          rm -r "$BLOOD_PKG_CACHE/git"
+          cp -r "$BLOOD_PKG_CACHE" "$out"
+        '';
+      };
+      demo = pkgs.stdenv.mkDerivation {
+        name = "audiofile-examples";
+        src = self;
+        nativeBuildInputs = tools;
+        BLOOD_TOOLCHAIN = "local";
+        BLOOD_CC = "${pkgs.llvmPackages_21.clang}/bin/clang";
+        BLOOD_OFFLINE = "1";
+        buildPhase = ''
+          export HOME=$TMPDIR BLOOD_PKG_CACHE=$TMPDIR/packages
+          cp -r --no-preserve=mode ${cache} "$BLOOD_PKG_CACHE"
+          blood check
+          blood lint
+          blood test
+          blood build example.main --release -o inspect
+          blood build example.probe.main --release -o probe
+          ./inspect vectors/t44100-2.mp3 0 123457
+          ./probe vectors/t48000-2.opus stereo
+        '';
+        installPhase = ''
+          install -Dm755 inspect $out/bin/audiofile-inspect
+          install -Dm755 probe $out/bin/audiofile-probe
+          mkdir -p $out/share/doc/audiofile
+          cp -r notices $out/share/doc/audiofile/
+        '';
+      };
+    in
+    {
+      packages.x86_64-linux.default = demo;
+      checks.x86_64-linux.audiofile = demo;
+      devShells.x86_64-linux.default = pkgs.mkShell {
+        packages = tools ++ [
+          pkgs.gitMinimal
+          pkgs.nixfmt
+          pkgs.python3
+          pkgs.time
+        ];
+        BLOOD_TOOLCHAIN = "local";
+        BLOOD_CC = "${pkgs.llvmPackages_21.clang}/bin/clang";
+      };
+    };
+}

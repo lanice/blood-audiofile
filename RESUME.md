@@ -37,3 +37,8 @@ build. 360 development seek comparisons across all five formats, both
 layouts and output modes matched linear samples exactly on synthetic input.
 Independent Ogg PCM differences peaked at 2.99e-7 Vorbis and 2.82e-5 Opus.
 Next add durable independent checks, Nix and finish the consumer migration.
+
+Independent native checkpoints pass for 12 lossy vectors (10 tests total).
+Standalone Nix flake check passed after selecting the wrapped Clang via
+BLOOD_CC. Both release examples ran in the sandbox. Next verify fixtures,
+hardening, long-file cost, fresh Git consumer and final integration.
