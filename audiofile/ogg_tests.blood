@@ -128,3 +128,55 @@ test "predictive speech and hybrid Opus stay aligned and match independent resta
             [0.095733792f32, 0.095733792, 0.101867631, 0.101867624])?
     }
 }
+
+test "an oversized continued packet stops at the assembly limit" {
+    provide { std.sys.MemFs } {
+        let data: Vec<u8> = []
+        let lace = Vec.filled(255, 255u8)
+        for i in 0..5 {
+            put_page(mut data, if i == 0 { 2u8 } else { 1u8 }, i.to_u32(), std.u64.MAX, lace, 1)
+        }
+        std.sys.Fs.write("huge", data)?
+        let fd = std.sys.Fs.open("huge", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let src = Input { size: data.len() }
+        let pages = Pages { serial: 42 }
+        assert (try batch(mut pages, mut src, fd)) is .Err(.Limit)
+        assert pages.pending.len() <= PACKET_LIMIT
+    }
+}
+
+test "valid checksums cannot hide a page sequence gap or a concealed packet error" {
+    provide { std.sys.SystemFs } {
+        for (path, opus) in [("vectors/t44100-2.ogg", false), ("vectors/t44100-2.opus", true)] {
+            let encoded = std.sys.Fs.read(path)?
+            let at = 0u64
+            for _ in 0..3 {
+                let assert .Some(p) = parse_page(encoded[at..], at)
+                at = p.end
+            }
+            let assert .Some(page) = parse_page(encoded[at..], at)
+            for gap in [false, true] {
+                let data = encoded.clone()
+                let i = at + 27 + data[at + 26].to_u64()
+                if gap { data.put_u32_le(at + 18, 77) }
+                else if opus {
+                    // Code 3, one frame with padding longer than the packet.
+                    data[i] = 251
+                    data[i + 1] = 65
+                    for j in 2..12 { data[i + j] = 255 }
+                } else { data[i] |= 1 }
+                let crc = checksum(data[at..page.end])
+                data.put_u32_le(at + 22, crc)
+                assert parse_page(data[at..], at) is .Some
+                provide { std.sys.MemFs } {
+                    std.sys.Fs.write("damaged", data)?
+                    let s = open("damaged")?
+                    defer s.close()
+                    assert (try s.read(64000)) is .Err(.Invalid)
+                    assert (try s.seek(0)) is .Err(.Invalid)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,27 @@
+namespace audiofile
+
+priv fn inspect_error(path: str) -> Option<Error> needs { std.sys.Fs } {
+    try {
+        let s = open(path)?
+        s.close()
+        .None
+    } catch { e => .Some(e) }
+}
+
+test "truncated signatures, excessive metadata and unsupported layouts fail during inspection" {
+    provide { std.sys.MemFs } {
+        for prefix in ["", "ID", "OggS", "fLaC", "RIFF", "RIFF    WAVE", "https://example.invalid/song.mp3"] {
+            std.sys.Fs.write("header", std.bytes.of_str(prefix))?
+            assert rejected("header")
+        }
+        std.sys.Fs.write("tags", [73, 68, 51, 4, 0, 0, 127, 127, 127, 127])?
+        assert inspect_error("tags") == .Some(.Limit)
+        std.sys.Fs.write("metadata", [102, 76, 97, 67, 128, 255, 255, 255])?
+        assert inspect_error("metadata") == .Some(.Limit)
+        std.sys.Fs.write("surround", signed_wave(48000, 6, 24, [0,0,0,0,0,0]))?
+        assert inspect_error("surround") == .Some(.Unsupported)
+        std.sys.Fs.write("rate", wave_file(22050, 1))?
+        assert inspect_error("rate") == .Some(.Unsupported)
+        assert inspect_error("missing") == .Some(.Io)
+    }
+}
