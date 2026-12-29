@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
-revision=$(git rev-parse HEAD)
+revision=$(git rev-parse --verify HEAD)
+if (($# == 0)); then
+  set -- "$root/vectors/t44100-2.mp3" --stereo 0 133333 300000
+else
+  file=$(realpath "$1")
+  shift
+  set -- "$file" "$@"
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export BLOOD_PKG_CACHE="$work/cache"
+unset BLOOD_OFFLINE
 mkdir "$work/player"
 cd "$work/player"
-cat > package.blood <<END
+cat > package.blood << END
 Package {
     name: "example"
     toolchain: "0.0.26"
@@ -18,6 +26,11 @@ git -C "$root" show "$revision:example/main.blood" > main.blood
 blood pkg lock
 blood pkg fetch
 grep -F "$revision" package.lock
+# A consumer resolves the transitive graph from the dependency manifest.
+# Check it against the graph tested in the library repository.
+git -C "$root" show "$revision:package.lock" |
+  sed -n 's/.*hash: "\([^"]*\)".*/\1/p' |
+  while read -r hash; do grep -F "$hash" package.lock; done
 export BLOOD_OFFLINE=1
 blood check
 blood build example.main --release -o "$work/play"
