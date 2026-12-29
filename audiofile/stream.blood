@@ -143,7 +143,7 @@ priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64, cancelled: () -> bool) n
         r.mpeg = .Some(m)
     } else {
         let .Some(d) = std.mem.take(mut r.lossless) else { fail .Invalid }
-        r.position = seek_flac(mut d, mut r.input, fd, frame)?
+        r.position = seek_flac(mut d, mut r.input, fd, frame, cancelled)?
         r.lossless = .Some(d)
     }
     while r.position < frame {

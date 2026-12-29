@@ -67,7 +67,19 @@ priv fn flac_sync(data: [u8], i: u64) -> bool {
 priv fn locate(mut d: Lossless, mut src: Input, fd: std.os.Fd, search: bool) -> Option<(u64, u64, u64)>
     needs { std.sys.Fs } fails { Error } {
     let look = if search { 2 * d.max_packet } else { d.max_packet }
-    let available = std.num.min(src.size - src.at, look + 16)
+    let limit = std.num.min(src.size - src.at, look + 16)
+    // A live encoder may omit the maximum packet size in STREAMINFO.
+    // Grow only if the next complete frame is not in the read window.
+    let available = std.num.min(limit, WINDOW / 2)
+    loop {
+        if locate_in(mut d, mut src, fd, search, available)? is .Some(hit) { return .Some(hit) }
+        if available == limit { return .None }
+        available = std.num.min(limit, available * 2)
+    }
+}
+
+priv fn locate_in(mut d: Lossless, mut src: Input, fd: std.os.Fd, search: bool, available: u64)
+    -> Option<(u64, u64, u64)> needs { std.sys.Fs } fails { Error } {
     let base = ensure(mut src, fd, available)?
     let data = src.bytes[base..base + available]
     let attempts = 0u64
@@ -96,6 +108,7 @@ priv fn next_flac(mut d: Lossless, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f
     let format = d.decoder.info().format
     let width = format.bits_per_sample.to_u64() / 8
     d.next += d.raw.len() / (width * format.channels.to_u64())
+    if d.total > 0 && (d.next > d.total || (d.next == d.total) != (end == src.size)) { fail .Invalid }
     src.at = end
     unpack(d.raw, width, mut pcm)
     true
@@ -110,12 +123,13 @@ priv fn unpack(raw: [u8], width: u64, mut pcm: Vec<f32>) {
     }
 }
 
-priv fn seek_flac(mut d: Lossless, mut src: Input, fd: std.os.Fd, frame: u64) -> u64
+priv fn seek_flac(mut d: Lossless, mut src: Input, fd: std.os.Fd, frame: u64, cancelled: () -> bool) -> u64
     needs { std.sys.Fs } fails { Error } {
     let low = d.first
     let high = src.size
     d.next = 0
     while frame > d.next && high > low + 1 {
+        if cancelled() { fail .Cancelled }
         let mid = (low + high) / 2
         src.at = mid
         if locate(mut d, mut src, fd, true)? is .Some((at, start, end)) && at <= frame {

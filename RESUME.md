@@ -42,3 +42,10 @@ Independent native checkpoints pass for 12 lossy vectors (10 tests total).
 Standalone Nix flake check passed after selecting the wrapped Clang via
 BLOOD_CC. Both release examples ran in the sandbox. Next verify fixtures,
 hardening, long-file cost, fresh Git consumer and final integration.
+
+First packaged five-format playback, cache upgrade, desktop session, Nix
+checks and five-minute audio and private voice soaks passed in SirenSynth.
+Ogg seeks now finish in a page window and reconstruct continued primers.
+Unknown-size FLAC uses growing lookahead. Check, lint and 13 tests pass.
+Next harden cancellation and malformed input, stress the worker pool,
+measure the final build and refresh the application snapshot.

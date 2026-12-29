@@ -42,3 +42,40 @@ test "FLAC corruption is sticky and distinct from EOF" {
         assert (try s.read(1)) is .Err(.Invalid)
     }
 }
+
+test "16-bit FLAC with unknown duration and packet sizes remains windowed and seekable" {
+    provide { std.sys.MemFs } {
+        let n = 380123u64
+        let pcm: Vec<u8> = []
+        for i in 0..n { pcm.push_u16_le(((i * i * 3677) % 32768).to_u16()) }
+        let file = flac.encode(flac.Format { sample_rate: 48000, channels: 1, bits_per_sample: 16 }, pcm)?
+        file.put_u24_be(15, 0)
+        file[21] &= 240
+        file.put_u32_be(22, 0)
+        std.sys.Fs.write("live", file)?
+        let s = open("live")?
+        defer s.close()
+        assert s.info().duration == .Unknown
+        for _ in 0..6 { let _ = s.read(64000)? }
+        assert s.position() == n && s.bytes_read() <= 3 * file.len()
+        for at in [n - 2, 44444, 0, std.u64.MAX] {
+            assert s.seek(at)? == std.num.min(at, n)
+            let data = s.read(123)?
+            assert data.len() == std.num.min(123, n.saturating_sub(at))
+            for j in 0..data.len() {
+                assert data[j] == std.bytes.load_u16_le(pcm, (at + j) * 2).to_f32() / 32768.0f32
+            }
+        }
+    }
+}
+
+test "FLAC contradictory STREAMINFO count fails before publishing a partial last block" {
+    provide { std.sys.MemFs } {
+        let file = flac.encode(flac.Format { sample_rate: 48000, channels: 1, bits_per_sample: 16 }, Vec.filled(400, 0u8))?
+        file.put_u32_be(22, 199)
+        std.sys.Fs.write("short", file)?
+        let s = open("short")?
+        defer s.close()
+        assert (try s.read(1)) is .Err(.Invalid)
+    }
+}
