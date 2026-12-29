@@ -14,16 +14,21 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
 - Independent native PCM comparisons and 360 synthetic seek checks passed.
   SILK can differ from uninterrupted playback. A fresh libopus restart
   agreed within 9e-8. Keep 500 ms of Opus preroll.
-- Library check, lint and 22 release tests pass. Nix check passed on the
-  initial five-format revision. scripts/measure.py --verify passed all
-  long converted seeks, 155–225x real time, peak RSS below 3 MiB.
+- c34200d tightened MP3 preroll error reporting. scripts/measure.py
+  --verify passed 110 converted seeks, 155–228x real time on the long
+  inputs and peak RSS below 3 MiB. See BENCHMARKS.md.
+- df5eced passed standalone nix flake check -L, nix build --no-link,
+  both fresh Git installation examples, blood check and lint (0 findings),
+  release builds and all 23 uncached tests in development, release,
+  ASan, UBSan and guard modes. This handoff update changes no source.
 - SirenSynth migrated scans, preserved unsupported entries, versioned
   analysis and changed installed checks to synthetic fixtures. Nix,
   desktop, Controller and five-minute local/voice soaks passed. A rapid
   switch stall was fixed by releasing fully buffered fades at 56f4de4.
   Concurrent workers passed 10 repeats, single-CPU release and ASan.
 
-Next finish docs, repeat final clean Git consumer and standalone checks,
-refresh the application snapshot and repeat packaged checks and soaks.
-No open blocker. OS calls can delay cancellation. Temporary development
-logs and original independent reference data are in /tmp/ssaf.
+Next verify this final Git revision with scripts/consumer, refresh the
+SirenSynth snapshot and record final packaged checks and soaks in the
+consumer. No implementation blocker. OS calls can delay cancellation.
+Owner review is required before any release. Temporary development logs
+and original independent reference data are in /tmp/ssaf.
