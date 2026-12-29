@@ -1,6 +1,6 @@
 # Synthetic vectors
 
-Created locally with the development reference build (9.0.1, libmp3lame
+Created locally with the development reference build (FFmpeg 9.0.1, libmp3lame
 quality 3). No input recordings. Each contains 6.123 seconds of a synthetic
 chirp, at the rate and channel count given by its name. The input was
 rounded to 24-bit PCM. At time t in seconds the left or only signal is
