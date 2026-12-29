@@ -79,3 +79,22 @@ test "the sparse MP3 index coarsens without losing its frame coordinates" {
     assert m.step == 512 && m.offsets.len() <= 4096
     for i in 0..m.offsets.len() { assert m.offsets[i] == i * 256 * 835 }
 }
+
+test "preroll cannot conceal bad side information when no reservoir is needed" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("vectors/cbr.mp3")?
+        let at = mp3_header(data)?.size(0)
+        // The seek begins warming on the second stereo packet. It has
+        // main_data_begin=0 but an impossible big_values=511.
+        data[at + 4] = 0
+        data[at + 5] = 0
+        data[at + 8] = 255
+        data[at + 9] = 255
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("damaged", data)?
+            let s = open("damaged")?
+            defer s.close()
+            assert (try s.seek(15 * SAMPLES)) is .Err(.Invalid)
+        }
+    }
+}

@@ -124,22 +124,32 @@ priv fn advance_mp3(mut m: Mpeg, mut src: Input, len: u64) {
     m.offsets.push(src.at)
 }
 
-/// State.decode reports reservoir misses directly. Packets.feed hides
-/// errors before the first successful frame and cannot distinguish them.
-priv fn decode_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails { Error } {
+/// During preroll only, Some(n) counts main-data bytes accumulated
+/// before the first successful decode. A failure can be a startup
+/// reservoir miss only if main_data_begin actually reaches before them.
+/// Packets.feed would conceal all errors until the first success.
+priv fn decode_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd, priming: Option<u64> = .None)
+    -> Option<u64> needs { std.sys.Fs } fails { Error } {
     let h = packet_header(m, mut src, fd)?
     let size = h.size(0)
     let i = ensure(mut src, fd, size)?
     let ok = m.decoder.decode(h, src.bytes[i..i + size], mut m.block)
     advance_mp3(mut m, mut src, size)
-    ok
+    if ok { return .None }
+    let .Some(have) = priming else { fail .Invalid }
+    let side = if h.has_crc() { 6u64 } else { 4u64 }
+    let payload = side + (if h.mono() { 17u64 } else { 32u64 })
+    if size <= payload { fail .Invalid }
+    let back = (std.bytes.load_u16_be(src.bytes, i + side) >> 7).to_u64()
+    if back <= have { fail .Invalid }
+    .Some(have + size - payload)
 }
 
 priv fn next_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f32>) -> bool
     needs { std.sys.Fs } fails { Error } {
     while src.at < m.end {
         let start = m.index * SAMPLES
-        if !decode_mp3(mut m, mut src, fd)? { fail .Invalid }
+        let _ = decode_mp3(mut m, mut src, fd)?
         let a = std.num.min(SAMPLES, m.lead.saturating_sub(start))
         let b = if m.stop is .Some(n) { std.num.min(SAMPLES, n.saturating_sub(start)) } else { SAMPLES }
         if a >= b { continue }
@@ -169,10 +179,10 @@ priv fn seek_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd, frame: u64, cancell
         let h = packet_header(m, mut src, fd)?
         advance_mp3(mut m, mut src, h.size(0))
     }
-    let full = m.index == 0
+    let priming: Option<u64> = if m.index == 0 { .None } else { .Some(0) }
     while m.index < target && src.at < m.end {
-        if decode_mp3(mut m, mut src, fd)? { full = true }
-        else if full || m.index + 2 >= target { fail .Invalid }
+        priming = decode_mp3(mut m, mut src, fd, priming)?
+        if priming is .Some && m.index + 2 >= target { fail .Invalid }
     }
     (m.index * SAMPLES).saturating_sub(m.lead)
 }
