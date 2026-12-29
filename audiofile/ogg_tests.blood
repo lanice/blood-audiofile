@@ -47,6 +47,51 @@ test "Ogg missing EOS and corrupted pages are failures" {
     }
 }
 
+test "nonzero Opus granule origin and a cropped Vorbis start preserve the intended output timeline" {
+    provide { std.sys.SystemFs } {
+        for (path, opus) in [("vectors/t48000-1.opus", true), ("vectors/t44100-2.ogg", false)] {
+            let data = std.sys.Fs.read(path)?
+            let original = open(path)?
+            defer original.close()
+            let all: Vec<f32> = []
+            loop {
+                let part = original.read(4169)?
+                if part.is_empty() { break }
+                all.append_move(move part)
+            }
+            let start = 0u64
+            let crop = if opus { 0u64 } else { 101u64 }
+            while start < data.len() {
+                let assert .Some(p) = parse_page(data[start..], start)
+                if p.seq >= 2 {
+                    let pos = if opus { p.granule + 100003 } else { p.granule - crop }
+                    data.put_u64_le(start + 6, pos)
+                    let crc = checksum(data[start..p.end])
+                    data.put_u32_le(start + 22, crc)
+                }
+                start = p.end
+            }
+            let length = original.position() - crop
+            let channels = original.info().channels
+            provide { std.sys.MemFs } {
+                std.sys.Fs.write("shifted", data)?
+                let s = open("shifted")?
+                defer s.close()
+                assert s.info().duration == .Exact(length)
+                for offset in [0u64, length / 2, length - 7, 1, 44700, length + 5, 195327] {
+                    let at = s.seek(offset)?
+                    assert at == std.num.min(length, offset)
+                    let chunk = s.read(933)?
+                    assert chunk.len() == std.num.min(length - at, 933) * channels
+                    for j in 0..chunk.len() {
+                        assert (chunk[j] - all[(at + crop) * channels + j]).abs() < 0.00001f32
+                    }
+                }
+            }
+        }
+    }
+}
+
 priv fn put_page(mut data: Vec<u8>, flags: u8, seq: u32, granule: u64, lace: [u8], fill: u8) {
     let start = data.len()
     data.push_str("OggS")
