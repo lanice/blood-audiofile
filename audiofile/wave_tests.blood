@@ -76,3 +76,23 @@ test "resampled jumps reconstruct history and phase through a short tail" {
         }
     }
 }
+
+test "request bounds are recoverable and cancelling a partial read is terminal" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("blocks", wave_file(44100, 80000))?
+        for output in [Output.Native, .Stereo48] {
+            let s = open("blocks", output)?
+            defer s.close()
+            assert (try s.read(0)) is .Err(.Limit)
+            assert (try s.read(65537)) is .Err(.Limit)
+            assert s.position() == 0
+            assert s.read(65536)?.len() == 65536 * s.output_info().channels
+            assert s.seek(0)? == 0
+            let calls = 0u64
+            assert (try s.read_until(64000, { => calls += 1; calls > 4 })) is .Err(.Cancelled)
+            assert calls == 5
+            assert (try s.read(1)) is .Err(.Cancelled)
+            assert (try s.seek(0)) is .Err(.Cancelled)
+        }
+    }
+}

@@ -109,10 +109,11 @@ priv fn refill(mut r: Reader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails 
     next_flac(mut d, mut r.input, fd, mut r.pcm)?
 }
 
-priv fn pull(mut r: Reader, fd: std.os.Fd, frames: u64) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
+priv fn pull(mut r: Reader, fd: std.os.Fd, frames: u64, cancelled: () -> bool) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
     let n = frames * r.info.channels
     let result = Vec.with_capacity<f32>(n)
     while result.len() < n {
+        if cancelled() { fail .Cancelled }
         if r.head == r.pcm.len() && !refill(mut r, fd)? { break }
         let take = std.num.min(n - result.len(), r.pcm.len() - r.head)
         if take == 0 { fail .Invalid }
@@ -123,11 +124,19 @@ priv fn pull(mut r: Reader, fd: std.os.Fd, frames: u64) -> Vec<f32> needs { std.
     result
 }
 
-/// Returns at most 65536 frames, short only at EOF. Errors poison the stream.
+/// Read 1..=65536 frames, short only at EOF. An out-of-range request
+/// leaves the stream unchanged. An I/O or decoding error stops it.
 pub fn Stream.read(mut s: Stream, frames: u64) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
+    s.read_until(frames, { => false })?
+}
+
+/// Cooperatively cancel before returning any samples or between blocks.
+/// A cancellation permanently stops this stream and discards partial PCM.
+pub fn Stream.read_until(mut s: Stream, frames: u64, cancelled: () -> bool) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
     if s.reader.stopped is .Some(e) { fail e }
     if frames == 0 || frames > 65536 { fail .Limit }
-    render(mut s, frames) catch { e => { s.reader.stopped = .Some(e); fail e } }
+    if cancelled() { s.cancel(); fail .Cancelled }
+    render(mut s, frames, cancelled) catch { e => { s.reader.stopped = .Some(e); fail e } }
 }
 
 priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64, cancelled: () -> bool) needs { std.sys.Fs } fails { Error } {
@@ -157,7 +166,6 @@ priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64, cancelled: () -> bool) n
 
 /// Move to a zero-based frame, returning the actual position clamped at EOF.
 pub fn Stream.seek(mut s: Stream, frame: u64) -> u64 needs { std.sys.Fs } fails { Error } {
-    if s.reader.stopped is .Some(e) { fail e }
     s.seek_until(frame, { => false })?
 }
 

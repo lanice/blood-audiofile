@@ -43,14 +43,14 @@ priv fn stereo(move pcm: Vec<f32>, channels: u64) -> Vec<f32> {
     result
 }
 
-priv fn filtered(mut c: Converter, mut r: Reader, fd: std.os.Fd, frames: u64) -> Vec<f32>
+priv fn filtered(mut c: Converter, mut r: Reader, fd: std.os.Fd, frames: u64, cancelled: () -> bool) -> Vec<f32>
     needs { std.sys.Fs } fails { Error } {
     let result = Vec.with_capacity<f32>(frames * 2)
     while result.len() < frames * 2 {
         if c.head == c.queue.len() {
             c.queue.clear()
             c.head = 0
-            let data = stereo(move pull(mut r, fd, 2048)?, r.info.channels)
+            let data = stereo(move pull(mut r, fd, 2048, cancelled)?, r.info.channels)
             // 2048 input frames yield at most 2230 outputs. Flush is
             // separate and yields at most 36 more.
             let a = Vec.filled(2304, 0.0f32)
@@ -80,12 +80,12 @@ priv fn filtered(mut c: Converter, mut r: Reader, fd: std.os.Fd, frames: u64) ->
     result
 }
 
-priv fn render(mut s: Stream, frames: u64) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
+priv fn render(mut s: Stream, frames: u64, cancelled: () -> bool) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
     if std.mem.take(mut s.converter) is .Some(c) {
         defer s.converter = .Some(c)
-        return filtered(mut c, mut s.reader, s.fd, frames)?
+        return filtered(mut c, mut s.reader, s.fd, frames, cancelled)?
     }
-    let data = pull(mut s.reader, s.fd, frames)?
+    let data = pull(mut s.reader, s.fd, frames, cancelled)?
     if s.output is .Native { data } else { stereo(move data, s.reader.info.channels) }
 }
 
@@ -103,6 +103,6 @@ priv fn reposition(mut s: Stream, frame: u64, cancelled: () -> bool) needs { std
     jump(mut s.reader, s.fd, base, cancelled)?
     c.position = scaled(s.reader.position)
     if s.reader.position == base && c.position < target {
-        let _ = filtered(mut c, mut s.reader, s.fd, target - c.position)?
+        let _ = filtered(mut c, mut s.reader, s.fd, target - c.position, cancelled)?
     }
 }
