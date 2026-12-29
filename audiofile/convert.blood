@@ -1,0 +1,108 @@
+namespace audiofile
+
+@derive(Copy, Eq, Show)
+pub enum Output { Native, Stereo48 }
+
+/// Output sample centres strictly before the source end. The streaming
+/// filter emits ceil(n * 160 / 147) including its zero-extended tail.
+priv fn scaled(n: u64) -> u64 { (n * 160 + 146) / 147 }
+
+pub fn Stream.output_info(s: Stream) -> Info {
+    let info = s.info()
+    if s.output is .Native { return info }
+    let duration: Duration = if info.rate == 48000 { info.duration } else {
+        match info.duration {
+            .Exact(n) => Duration.Exact(scaled(n))
+            .Estimated(n) => .Estimated(scaled(n))
+            .Unknown => .Unknown
+        }
+    }
+    Info { channels: 2, rate: 48000, duration, ..info }
+}
+
+priv struct Converter {
+    left: audio.MonoResampler
+    right: audio.MonoResampler
+    queue: Vec<f32> = []
+    head: u64 = 0
+    position: u64 = 0
+}
+
+priv fn new_converter() -> Converter {
+    Converter { left: audio.MonoResampler.new(44100, 48000), right: audio.MonoResampler.new(44100, 48000) }
+}
+
+priv fn stereo(move pcm: Vec<f32>, channels: u64) -> Vec<f32> {
+    if channels == 2 { return pcm }
+    let result = Vec.with_capacity<f32>(pcm.len() * 2)
+    for x in pcm {
+        let y = x * 0.70710678f32
+        result.push(y)
+        result.push(y)
+    }
+    result
+}
+
+priv fn filtered(mut c: Converter, mut r: Reader, fd: std.os.Fd, frames: u64) -> Vec<f32>
+    needs { std.sys.Fs } fails { Error } {
+    let result = Vec.with_capacity<f32>(frames * 2)
+    while result.len() < frames * 2 {
+        if c.head == c.queue.len() {
+            c.queue.clear()
+            c.head = 0
+            let data = stereo(move pull(mut r, fd, 2048)?, r.info.channels)
+            // 2048 input frames yield at most 2230 outputs. Flush is
+            // separate and yields at most 36 more.
+            let a = Vec.filled(2304, 0.0f32)
+            let b = Vec.filled(2304, 0.0f32)
+            let n = if data.is_empty() {
+                let count = c.left.flush(mut a)
+                if count != c.right.flush(mut b) { fail .Invalid }
+                count
+            } else {
+                let l = [data[i * 2] for i in 0..data.len() / 2]
+                let h = [data[i * 2 + 1] for i in 0..data.len() / 2]
+                let counts = c.left.process(l, mut a)
+                if counts.consumed != l.len() || counts != c.right.process(h, mut b) { fail .Invalid }
+                counts.written
+            }
+            if n == 0 {
+                if data.is_empty() { break }
+                continue
+            }
+            for i in 0..n { c.queue.push(a[i]); c.queue.push(b[i]) }
+        }
+        let take = std.num.min(frames * 2 - result.len(), c.queue.len() - c.head)
+        for x in c.queue[c.head..c.head + take] { result.push(x) }
+        c.head += take
+    }
+    c.position += result.len() / 2
+    result
+}
+
+priv fn render(mut s: Stream, frames: u64) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
+    if std.mem.take(mut s.converter) is .Some(c) {
+        defer s.converter = .Some(c)
+        return filtered(mut c, mut s.reader, s.fd, frames)?
+    }
+    let data = pull(mut s.reader, s.fd, frames)?
+    if s.output is .Native { data } else { stereo(move data, s.reader.info.channels) }
+}
+
+priv fn reposition(mut s: Stream, frame: u64) needs { std.sys.Fs } fails { Error } {
+    let .Some(c) = std.mem.take(mut s.converter) else { return jump(mut s.reader, s.fd, frame)? }
+    defer s.converter = .Some(c)
+    c.queue.clear()
+    c.head = 0
+    c.left.reset()
+    c.right.reset()
+    // Reset on a phase boundary at least one filter radius before the
+    // target. This reconstructs the history even for backward seeks.
+    let target = if s.reader.info.duration is .Exact(n) { std.num.min(frame, scaled(n)) } else { frame }
+    let base = (target / 160).saturating_sub(1) * 147
+    jump(mut s.reader, s.fd, base)?
+    c.position = scaled(s.reader.position)
+    if s.reader.position == base && c.position < target {
+        let _ = filtered(mut c, mut s.reader, s.fd, target - c.position)?
+    }
+}

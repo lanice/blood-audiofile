@@ -55,3 +55,24 @@ test "truncated WAV and a playlist disguised as audio fail on open" {
         assert rejected("list.wav")
     }
 }
+
+test "resampled jumps reconstruct history and phase through a short tail" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("tone", wave_file(44100, 9011))?
+        let s = open("tone", .Stereo48)?
+        defer s.close()
+        let all = s.read(12000)?
+        assert all.len() == 2 * ((9011 * 160 + 146) / 147)
+        assert s.output_info().duration == .Exact(all.len() / 2)
+        for at in [0u64, 1, 160, 1729, 4101, 130, 9800, 99999, 2231] {
+            let offset = s.seek(at)?
+            assert offset == std.num.min(at, all.len() / 2)
+            for want in [1u64, 33, 960, 2017] {
+                let i = s.position() * 2
+                let chunk = s.read(want)?
+                assert chunk.len() == std.num.min(want * 2, all.len() - i)
+                for j in 0..chunk.len() { assert chunk[j] == all[i + j] }
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-/// Seekable local audio. All public positions count output frames per channel.
+/// Seekable local audio. Positions count output frames. info() describes the source.
 namespace audiofile
 
 @derive(Copy, Eq, Show)
@@ -22,6 +22,8 @@ pub struct Info {
 pub linear struct Stream {
     priv fd: std.os.Fd
     priv reader: Reader
+    priv output: Output
+    priv converter: Option<Converter>
 }
 
 priv struct Reader {
@@ -58,7 +60,7 @@ priv fn ensure(mut src: Input, fd: std.os.Fd, n: u64) -> u64 needs { std.sys.Fs 
     src.at - src.start
 }
 
-pub fn open(path: str) -> Stream needs { std.sys.Fs } fails { Error } {
+pub fn open(path: str, output: Output = .Native) -> Stream needs { std.sys.Fs } fails { Error } {
     let fd = std.sys.Fs.open(path, .ReadNonBlock) ?? fail .Io
     errdefer std.sys.Fs.close_quiet(move fd)
     let stat = std.sys.Fs.stat_fd(fd) ?? fail .Io
@@ -71,11 +73,12 @@ pub fn open(path: str) -> Stream needs { std.sys.Fs } fails { Error } {
         else { fail .Unsupported }
     if reader.info.channels < 1 || reader.info.channels > 2 ||
         (reader.info.rate != 44100 && reader.info.rate != 48000) { fail .Unsupported }
-    Stream { fd, reader }
+    let converter: Option<Converter> = if output is .Stereo48 && reader.info.rate != 48000 { .Some(new_converter()) } else { .None }
+    Stream { fd, reader, output, converter }
 }
 
 pub fn Stream.info(s: Stream) -> Info { s.reader.info }
-pub fn Stream.position(s: Stream) -> u64 { s.reader.position }
+pub fn Stream.position(s: Stream) -> u64 { if s.converter is .Some(c) { c.position } else { s.reader.position } }
 pub fn Stream.bytes_read(s: Stream) -> u64 { s.reader.input.fetched }
 
 pub fn Stream.close(move s: Stream) needs { std.sys.Fs } {
@@ -112,7 +115,7 @@ priv fn pull(mut r: Reader, fd: std.os.Fd, frames: u64) -> Vec<f32> needs { std.
 pub fn Stream.read(mut s: Stream, frames: u64) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
     if s.reader.stopped is .Some(e) { fail e }
     if frames == 0 || frames > 65536 { fail .Limit }
-    pull(mut s.reader, s.fd, frames) catch { e => { s.reader.stopped = .Some(e); fail e } }
+    render(mut s, frames) catch { e => { s.reader.stopped = .Some(e); fail e } }
 }
 
 priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64) needs { std.sys.Fs } fails { Error } {
@@ -134,6 +137,6 @@ priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64) needs { std.sys.Fs } fai
 /// Move to a zero-based frame, returning the actual position clamped at EOF.
 pub fn Stream.seek(mut s: Stream, frame: u64) -> u64 needs { std.sys.Fs } fails { Error } {
     if s.reader.stopped is .Some(e) { fail e }
-    jump(mut s.reader, s.fd, frame) catch { e => { s.reader.stopped = .Some(e); fail e } }
+    reposition(mut s, frame) catch { e => { s.reader.stopped = .Some(e); fail e } }
     s.position()
 }

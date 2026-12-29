@@ -17,3 +17,7 @@ Next verify clean Git use, add WAV and streaming conversion.
 
 Clean temporary file:// Git consumer fetched, locked, checked, release-built
 and sought in long FLAC at d3590f1. WAV and malformed input tests pass (4/4).
+
+Stereo48 conversion uses the pinned audio.MonoResampler, ceil tail and
+phase-aligned history. Five tests, check and lint pass. Next integrate
+the first path in SirenSynth, then add compressed packet readers.
