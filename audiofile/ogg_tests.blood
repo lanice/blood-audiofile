@@ -83,3 +83,48 @@ test "an Ogg seek restores a whole primer even across continuation-only pages" {
         assert pages.packets[0].len() == 256 && pages.packets[0][255] == 4 && pages.last
     }
 }
+
+priv fn prediction(path: str, linear: [f32], restarted: [f32])
+    needs { std.sys.Fs, std.test.Asserts } fails { Error } {
+    let s = open(path)?
+    defer s.close()
+    let ch = s.info().channels
+    assert s.info().duration == .Exact(281123)
+    let all: Vec<f32> = []
+    loop {
+        let part = s.read(17421)?
+        if part.is_empty() { break }
+        for x in part { all.push(x) }
+    }
+    assert all.len() == 281123 * ch
+    for i in 0..linear.len() { assert (all[140561 * ch + i] - linear[i]).abs() < 0.000001f32 }
+    // SILK predicts from past output. Verify exact alignment against
+    // both neighbouring frames and an independent page restart.
+    for at in [140561u64, 3, 207111, 47700, 190000, 96002, 140561] {
+        assert s.seek(at)? == at
+        let chunk = s.read(2603)?
+        let errors = [0.0f64, 0.0, 0.0]
+        for i in 0..chunk.len() {
+            for shift in 0..3 {
+                let e = (chunk[i] - all[(at - 1 + shift) * ch + i]).to_f64()
+                errors[shift] += e * e
+            }
+            assert (chunk[i] - all[at * ch + i]).abs() < 0.006f32
+        }
+        assert errors[1] < errors[0] && errors[1] < errors[2]
+        if at == 140561 {
+            for i in 0..restarted.len() { assert (chunk[i] - restarted[i]).abs() < 0.000001f32 }
+        }
+    }
+}
+
+test "predictive speech and hybrid Opus stay aligned and match independent restart samples" {
+    provide { std.sys.SystemFs } {
+        prediction("vectors/silk.opus",
+            [0.103027344f32, 0.106872559, 0.107299805, 0.103881836],
+            [0.102478027f32, 0.106323242, 0.106750488, 0.103363037])?
+        prediction("vectors/hybrid.opus",
+            [0.095703274f32, 0.095703274, 0.101837113, 0.101837106],
+            [0.095733792f32, 0.095733792, 0.101867631, 0.101867624])?
+    }
+}

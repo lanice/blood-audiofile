@@ -11,3 +11,14 @@ Vorbis uses libvorbis quality 4. Opus uses libopus at 128 kbit/s,
 including conversion from 44.1 kHz for the corresponding input vectors.
 PCM checkpoints in the tests are independent native-rate f32 decodes
 of the same vectors from the development reference. Tests never invoke it.
+
+`silk.opus` and `hybrid.opus` are synthetic 48 kHz signals encoded
+locally with libopus 1.6.1, VOIP application and voice signal hint,
+20 ms packets at 10 kbit/s mono and 28 kbit/s stereo respectively.
+There are 281123 frames, 312 frames of pre-skip and 25 packets per
+full page. Channel k (0 or 1) uses time t in seconds and the signal
+
+    (0.25 sin(2π((203 + 58k)t + 17t²)) + 0.04 cos(2π3801t)) (0.7 + 0.3 sin(21t))
+
+Independent libopus float checkpoints cover continuous decode and a
+fresh decoder starting at granule 96000 before output frame 140561.

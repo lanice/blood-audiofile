@@ -147,8 +147,8 @@ priv fn next_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f32>) -
 priv fn seek_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, frame: u64, cancelled: () -> bool)
     -> u64 needs { std.sys.Fs } fails { Error } {
     // Anchor at the end of an independently readable page. The last
-    // Vorbis packet supplies overlap. Opus gets at least 250 ms preroll.
-    let warm = if g.opus is .Some { 12000u64 } else { 0u64 }
+    // Vorbis packet supplies overlap. Opus gets at least 500 ms preroll.
+    let warm = if g.opus is .Some { 24000u64 } else { 0u64 }
     let target = frame.saturating_sub(warm) + g.zero - g.bias
     let low = g.first
     let high = src.size
