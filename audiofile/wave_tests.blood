@@ -96,3 +96,68 @@ test "request bounds are recoverable and cancelling a partial read is terminal" 
         }
     }
 }
+
+priv fn signed_wave(rate: u32, channels: u16, bits: u16, samples: [u32]) -> Vec<u8> {
+    let file: Vec<u8> = []
+    let bytes = samples.len().to_u32() * bits.to_u32() / 8
+    let stride = channels * bits / 8
+    file.push_str("RIFF")
+    file.push_u32_le(36 + bytes)
+    file.push_str("WAVEfmt ")
+    file.push_u32_le(16)
+    file.push_u16_le(1)
+    file.push_u16_le(channels)
+    file.push_u32_le(rate)
+    file.push_u32_le(rate * stride.to_u32())
+    file.push_u16_le(stride)
+    file.push_u16_le(bits)
+    file.push_str("data")
+    file.push_u32_le(bytes)
+    for n in samples {
+        if bits == 16 { file.push_u16_le((n >> 16).to_u16()) }
+        else if bits == 24 { file.push_u24_le(n >> 8) }
+        else { file.push_u32_le(n) }
+    }
+    file
+}
+
+test "signed PCM sign extension, frame offsets and channel order are independent of suffix" {
+    provide { std.sys.MemFs } {
+        for bits in [16u16, 24, 32] {
+            for channels in [1u16, 2] {
+                for rate in [44100u32, 48000] {
+                    let file = signed_wave(rate, channels, bits, [0x80000000, 0x40000000, 0xf0000000, 0x10000000])
+                    std.sys.Fs.write("sound.mp3", file)?
+                    let s = open("sound.mp3")?
+                    defer s.close()
+                    assert s.info() == Info { format: .Wave, rate, channels: channels.to_u64(), duration: .Exact(4 / channels.to_u64()) }
+                    assert s.read(9)? == [-1.0f32, 0.5, -0.125, 0.125]
+                    let _ = s.seek(2 / channels.to_u64())?
+                    assert s.read(9)? == [-0.125f32, 0.125]
+                }
+            }
+        }
+    }
+}
+
+test "converted PCM follows an independent 48 kHz sine through noninteger phase and repeated jumps" {
+    provide { std.sys.MemFs } {
+        let data = wave_file(44100, 44100)
+        for i in 0..44100 {
+            let x = (2.0 * std.f64.PI * 731.0 * i.to_f64() / 44100.0).sin()
+            data.put_u32_le(54 + 4 * i, x.to_f32().to_bits())
+        }
+        std.sys.Fs.write("sine", data)?
+        let s = open("sine", .Stereo48)?
+        defer s.close()
+        for at in [160u64, 10103, 46431, 129, 22221] {
+            assert s.seek(at)? == at
+            let pcm = s.read(1300)?
+            for i in 0..1300 {
+                let x = (2.0 * std.f64.PI * 731.0 * (at + i).to_f64() / 48000.0).sin() / 2.0f64.sqrt()
+                assert (pcm[2 * i].to_f64() - x).abs() < 0.0001
+                assert pcm[2 * i] == pcm[2 * i + 1]
+            }
+        }
+    }
+}
