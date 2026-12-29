@@ -1,0 +1,16 @@
+# Audiofile handoff
+
+Local only. Owner retains licensing, remote, publication and tag decisions.
+SirenSynth baseline efc73b7, untracked naming note excluded. On Blood 0.0.26
+nix develop -c make check passed 347 Blood and 34 integration tests.
+Use isolated synthetic audio and private desktop/voice peers only.
+
+Pinned packet codecs at Korotkoff 74a31bd, first-party flac and audio
+at 5e39bf1. Avoid whole-file APIs. First milestone is bounded FLAC seeking,
+then the application worker path and remaining codecs. Temporary synthetic
+references and logs live in /tmp/ssaf. No blockers so far.
+
+Framed FLAC milestone passed check, lint, two tests and release example.
+Synthetic 68 MiB 24-bit stereo FLAC, 27,002,400 frames. Midpoint seek
+plus 960 frames read 720,896 bytes in 1.38 ms. No packet index.
+Next verify clean Git use, add WAV and streaming conversion.

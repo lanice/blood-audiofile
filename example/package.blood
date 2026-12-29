@@ -1,0 +1,1 @@
+Package { name: "example", deps: [Dep { name: "audiofile", caps: [.Fs] }] }

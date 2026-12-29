@@ -1,0 +1,29 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "audio"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:29300753598b7b2ed59578eaa5fb46863b027a5ff465fd2a8732e2ff4b8557e7"
+      path: "pkg/audio"
+    }
+    LockedDep {
+      name: "flac"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:8ec45f8508fa0cee47f750995f7171a750fca7f59432e3a71e7edad9f27e31af"
+      path: "pkg/flac"
+    }
+    LockedDep {
+      name: "korotkoff"
+      url: "https://github.com/sithtoast/korotkoff.git"
+      version: "0.4.0"
+      commit: "74a31bdc8fef8cc3ad9e19e5a5a8922b964d40f8"
+      hash: "blake3:5bd207e3d5697149e2456dc7484fae57846b9e7caf40f6cfa603f7732b0c7522"
+    }
+  ]
+}

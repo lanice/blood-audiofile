@@ -1,0 +1,19 @@
+namespace example
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.is_empty() { return 2 }
+    try {
+        let stream = audiofile.open(args[0])?
+        defer stream.close()
+        std.sys.Stdio.eprintln("${stream.info()}")
+        for i in 1..args.len() {
+            let before = stream.bytes_read()
+            let start = std.perf.now_ns()
+            let frame = stream.seek(args[i].parse_u64() ?? 0)?
+            let pcm = stream.read(960)?
+            std.sys.Stdio.eprintln("$frame ${pcm.len()} samples, ${stream.bytes_read() - before} bytes, ${(std.perf.now_ns() - start) / 1000} us")
+        }
+        0u8
+    } catch { e => { std.sys.Stdio.eprintln("$e"); 1u8 } }
+}

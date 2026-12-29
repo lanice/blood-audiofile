@@ -1,0 +1,44 @@
+namespace audiofile
+
+test "framed FLAC seeks land on original PCM across block and tail boundaries" {
+    provide { std.sys.MemFs } {
+        let pcm: Vec<u8> = []
+        for i in 0..9143 {
+            pcm.push_u24_le((i * 8231 % 16777216).to_u32())
+            pcm.push_u24_le(0xc00000)
+        }
+        let file = flac.encode(flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: 24 }, pcm)?
+        std.sys.Fs.write("a", file)?
+        let s = open("a")?
+        defer s.close()
+        assert s.info().duration == .Exact(9143)
+        for frame in [0u64, 4095, 8192, 6100, 9142, std.u64.MAX, 0] {
+            let at = s.seek(frame)?
+            assert at == std.num.min(frame, 9143)
+            let got = s.read(501)?
+            assert got.len() == std.num.min(501, 9143 - at) * 2
+            for i in 0..got.len() / 2 {
+                let x = (at + i) * 8231 % 16777216
+                let signed = x.to_i64() - (if x < 8388608 { 0 } else { 16777216 })
+                assert got[i * 2] == signed.to_f32() / 8388608.0f32
+                assert got[i * 2 + 1] == -0.5f32
+            }
+        }
+        s.cancel()
+        assert (try s.read(10)) is .Err(.Cancelled)
+        assert (try s.seek(0)) is .Err(.Cancelled)
+    }
+}
+
+test "FLAC corruption is sticky and distinct from EOF" {
+    provide { std.sys.MemFs } {
+        let file = flac.encode(flac.Format { sample_rate: 48000, channels: 1, bits_per_sample: 16 }, Vec.filled(400, 0u8))?
+        let last = file.len() - 1
+        file[last] ^= 1
+        std.sys.Fs.write("bad", file)?
+        let s = open("bad")?
+        defer s.close()
+        assert (try s.read(200)) is .Err(.Invalid)
+        assert (try s.read(1)) is .Err(.Invalid)
+    }
+}
