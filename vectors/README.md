@@ -22,3 +22,7 @@ full page. Channel k (0 or 1) uses time t in seconds and the signal
 
 Independent libopus float checkpoints cover continuous decode and a
 fresh decoder starting at granule 96000 before output frame 140561.
+
+`cbr.mp3` holds 157 complete MPEG-1 Layer III frames at 128 kbit/s
+from the same 44.1 kHz stereo chirp (libmp3lame). The metadata frame
+and tags were deliberately omitted to exercise uncertain duration.

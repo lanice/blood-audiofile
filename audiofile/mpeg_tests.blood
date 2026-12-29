@@ -34,3 +34,48 @@ test "MPEG Layer III incomplete last packet fails even after playable audio" {
         }
     }
 }
+
+test "CBR without Xing estimates length but seeks to the actual end, excluding ID3v1" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("vectors/cbr.mp3")?
+        data.push_str("TAG")
+        for _ in 0..125 { data.push(0) }
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("raw", data)?
+            let s = open("raw")?
+            defer s.close()
+            assert s.info().duration is .Estimated(n) && n > 180864 && n < 182016
+            let pcm: Vec<f32> = []
+            loop {
+                let x = s.read(11719)?
+                if x.is_empty() { break }
+                for sample in x { pcm.push(sample) }
+            }
+            assert s.position() == 157 * SAMPLES
+            for frame in [std.u64.MAX, 176324, 1, 180862, 76331] {
+                let at = s.seek(frame)?
+                assert at == std.num.min(frame, 180864)
+                let part = s.read(511)?
+                assert part.len() == std.num.min(511, 180864 - at) * 2
+                for i in 0..part.len() { assert part[i] == pcm[at * 2 + i] }
+            }
+            // A reservoir reference before the first packet must be
+            // rejected even if the next packets could produce audio.
+            data[4] |= 128
+            std.sys.Fs.write("missing", data)?
+            let bad = open("missing")?
+            defer bad.close()
+            assert (try bad.read(1)) is .Err(.Invalid)
+        }
+    }
+}
+
+test "the sparse MP3 index coarsens without losing its frame coordinates" {
+    let h = mp3_header([255,251,144,68])?
+    let m = Mpeg { first: h, block: [], end: 1000000000, offsets: [0] }
+    let src = Input { size: m.end }
+    // More than seven hours of virtual headers, alternating 417/418 byte packets.
+    for i in 0..1100000 { advance_mp3(mut m, mut src, 417 + i % 2) }
+    assert m.step == 512 && m.offsets.len() <= 4096
+    for i in 0..m.offsets.len() { assert m.offsets[i] == i * 256 * 835 }
+}
