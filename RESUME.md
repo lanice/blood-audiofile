@@ -31,3 +31,9 @@ once, caches up to 4096 sparse points, prerolls 14 packets. 7 tests pass.
 Four independent VBR comparisons matched lengths and peaked below 1.2e-6
 absolute difference. Four FLAC decodes were identical to reference PCM.
 Next implement Ogg page validation, granules, Vorbis overlap and Opus skip.
+
+Ogg Vorbis and Opus page streaming pass 9 tests, check, lint and release
+build. 360 development seek comparisons across all five formats, both
+layouts and output modes matched linear samples exactly on synthetic input.
+Independent Ogg PCM differences peaked at 2.99e-7 Vorbis and 2.82e-5 Opus.
+Next add durable independent checks, Nix and finish the consumer migration.

@@ -6,3 +6,8 @@ chirp, at the rate and channel count given by its name. The input was
 rounded to 24-bit PCM. At time t in seconds the left or only signal is
 0.31 sin(2π(401t + 13t²)) + 0.07 sin(2π7901t). The right channel is
 0.2 cos(2π(907t + 17t²)). No encoder is needed for verification.
+
+Vorbis uses libvorbis quality 4. Opus uses libopus at 128 kbit/s,
+including conversion from 44.1 kHz for the corresponding input vectors.
+PCM checkpoints in the tests are independent native-rate f32 decodes
+of the same vectors from the development reference. Tests never invoke it.

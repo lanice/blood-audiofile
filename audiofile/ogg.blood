@@ -1,0 +1,185 @@
+namespace audiofile
+
+priv struct Ogg {
+    pages: Pages
+    first: u64
+    seq: u64
+    channels: u64
+    opus: Option<korotkoff.opus.Decoder> = .None
+    vorbis: Option<korotkoff.vorbis.Decoder> = .None
+    // Packet positions are granules plus bias. A shortened first Vorbis
+    // page may start before granule zero. Opus can start at a positive one.
+    bias: u64 = 0
+    origin: u64 = 0
+    zero: u64 = 0
+    stop: u64 = 0
+    cursor: u64 = 0
+    packet: u64 = 0
+    scratch: Vec<f32> = []
+}
+
+priv fn initial_vorbis(id: [u8], setup: [u8], packets: Vec<Vec<u8>>) -> u64 fails { Error } {
+    // Read only mode bits for timing. Do not decode a page of PCM at open.
+    let desc = korotkoff.vorbis.read_setup(id, setup) ?? fail .Invalid
+    let width = korotkoff.vorbis.width(desc.modes.len() - 1)
+    let before = 0u64
+    let frames = 0u64
+    for packet in packets {
+        if packet.is_empty() || packet[0] & 1 != 0 { fail .Invalid }
+        let at = 1u64
+        let mode = korotkoff.vorbis.read(packet, mut at, width)
+        if mode >= desc.modes.len() { fail .Invalid }
+        let size = desc.sizes[if desc.modes[mode].0 { 1u64 } else { 0u64 }]
+        if before > 0 { frames += (size + before) / 4 }
+        before = size
+    }
+    frames
+}
+
+priv fn open_ogg(move src: Input, fd: std.os.Fd) -> Reader needs { std.sys.Fs } fails { Error } {
+    let _ = ensure(mut src, fd, 27)?
+    let serial = std.bytes.load_u32_le(src.bytes, 14)
+    let pages = Pages { serial }
+    read_page(mut pages, mut src, fd)?
+    if pages.packets.len() != 1 || !pages.pending.is_empty() || pages.granule != 0 { fail .Invalid }
+    let id = pages.packets.try_pop() ?? fail .Invalid
+    let opus = korotkoff.opus.is_head(id)
+    if !opus && (!korotkoff.ogg.is_vorbis(id) || id.len() < 30) { fail .Unsupported }
+    let channels = id[if opus { 9u64 } else { 11u64 }].to_u64()
+    if channels == 0 || channels > 2 || (opus && id[18] != 0) { fail .Unsupported }
+    let headers: Vec<Vec<u8>> = []
+    let need = if opus { 1u64 } else { 2u64 }
+    while headers.len() < need {
+        batch(mut pages, mut src, fd)?
+        if pages.granule != 0 || headers.len() + pages.packets.len() > need { fail .Invalid }
+        for packet in move std.mem.take(mut pages.packets) { headers.push(packet) }
+    }
+    if !pages.pending.is_empty() || pages.last { fail .Invalid }
+    let first = src.at
+    let seq = pages.seq
+    let last = last_page(mut src, fd, serial)?
+    if last.seq < seq { fail .Invalid }
+    src.at = first
+    batch(mut pages, mut src, fd)?
+    if pages.granule > last.granule { fail .Invalid }
+    let g = Ogg { first, seq, channels, pages }
+    let rate = 48000u32
+    let made = 0u64
+    let skip = 0u64
+    if opus {
+        if headers[0].len() < 8 || !headers[0][..8].eq(b"OpusTags") { fail .Invalid }
+        let d = korotkoff.opus.decoder(id) ?? fail .Invalid
+        skip = d.skip
+        g.opus = .Some(d)
+        for p in g.pages.packets {
+            let count = korotkoff.opus.samples(p)
+            if count == 0 { fail .Invalid }
+            made += count
+        }
+        if !g.pages.last && made > g.pages.granule { fail .Invalid }
+    } else {
+        if headers[0].len() < 7 || !headers[0][..7].eq(b"\x03vorbis") { fail .Invalid }
+        made = initial_vorbis(id, headers[1], g.pages.packets)?
+        let d = korotkoff.vorbis.single(id, headers[0], headers[1]) ?? fail .Invalid
+        rate = d.info.format.rate
+        g.vorbis = .Some(d)
+        if !g.pages.last { g.bias = made.saturating_sub(g.pages.granule) }
+    }
+    g.origin = g.pages.granule.saturating_sub(made)
+    g.cursor = g.origin
+    g.zero = g.origin + g.bias + skip
+    g.stop = last.granule + g.bias
+    if g.stop <= g.zero { fail .Invalid }
+    let info = Info { format: if opus { .Opus } else { .Vorbis }, rate, channels, duration: .Exact(g.stop - g.zero) }
+    Reader { info, input: src, ogg: .Some(g) }
+}
+
+priv fn decode_packet(mut g: Ogg, i: u64) -> u64 fails { Error } {
+    g.scratch.clear()
+    let data = g.pages.packets[i]
+    if data.is_empty() { fail .Invalid }
+    if std.mem.take(mut g.opus) is .Some(d) {
+        defer g.opus = .Some(d)
+        let count = d.feed(data, mut g.scratch)
+        if d.bad != 0 || count == 0 { fail .Invalid }
+        return count
+    }
+    let .Some(v) = std.mem.take(mut g.vorbis) else { fail .Invalid }
+    defer g.vorbis = .Some(v)
+    let count = v.feed(data, mut g.scratch)
+    if v.bad != 0 { fail .Invalid }
+    count
+}
+
+priv fn next_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f32>) -> bool
+    needs { std.sys.Fs } fails { Error } {
+    loop {
+        if g.packet == g.pages.packets.len() {
+            if g.pages.last { return false }
+            batch(mut g.pages, mut src, fd)?
+            if g.pages.granule > g.stop - g.bias { fail .Invalid }
+            g.packet = 0
+        }
+        let i = g.packet
+        let count = decode_packet(mut g, i)?
+        g.packet += 1
+        let at = g.cursor
+        g.cursor += count
+        if g.packet == g.pages.packets.len() {
+            let expected = g.pages.granule + g.bias
+            if g.pages.last {
+                if expected != g.stop || g.cursor < expected || at > expected { fail .Invalid }
+            } else if expected != g.cursor { fail .Invalid }
+        } else if g.cursor > g.stop { fail .Invalid }
+        let a = std.num.min(count, g.zero.saturating_sub(at))
+        let b = std.num.min(count, g.stop.saturating_sub(at))
+        if b > a {
+            for x in g.scratch[a * g.channels..b * g.channels] {
+                if !x.is_finite() { fail .Invalid }
+                pcm.push(x)
+            }
+            return true
+        }
+    }
+}
+
+priv fn seek_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, frame: u64, cancelled: () -> bool)
+    -> u64 needs { std.sys.Fs } fails { Error } {
+    // Anchor at the end of an independently readable page. The last
+    // Vorbis packet supplies overlap. Opus gets at least 250 ms preroll.
+    let warm = if g.opus is .Some { 12000u64 } else { 0u64 }
+    let target = frame.saturating_sub(warm) + g.zero - g.bias
+    let low = g.first
+    let high = src.size
+    let anchor: Option<Page> = .None
+    while low < high && frame > warm {
+        if cancelled() { fail .Cancelled }
+        let mid = (low + high) / 2
+        if find_page(mut src, fd, mid)? is .Some(p) && p.serial == g.pages.serial &&
+            p.granule <= target && p.flags == 0 && p.granule + g.bias >= g.zero {
+            anchor = .Some(p)
+            low = p.end
+        } else { high = mid }
+    }
+    if std.mem.take(mut g.opus) is .Some(d) { d.cut(); g.opus = .Some(d) }
+    if std.mem.take(mut g.vorbis) is .Some(v) { v.cut(); g.vorbis = .Some(v) }
+    let serial = g.pages.serial
+    g.packet = 0
+    if anchor is .Some(p) {
+        src.at = p.start
+        g.pages = Pages { serial, seq: p.seq }
+        read_page(mut g.pages, mut src, fd)?
+        if g.pages.packets.is_empty() { fail .Invalid }
+        g.packet = g.pages.packets.len()
+        if g.vorbis is .Some {
+            let last = g.packet - 1
+            let _ = decode_packet(mut g, last)?
+        }
+        g.cursor = p.granule + g.bias
+        return g.cursor - g.zero
+    }
+    src.at = g.first
+    g.pages = Pages { serial, seq: g.seq }
+    g.cursor = g.origin
+    0
+}

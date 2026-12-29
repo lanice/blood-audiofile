@@ -1,0 +1,135 @@
+/// Single logical Ogg stream. Page checksums include the entire lacing
+/// table. Only packets that straddle a page need a persistent assembly buffer.
+namespace audiofile
+
+priv const PAGE_LIMIT: u64 = 65307
+priv const PACKET_LIMIT: u64 = 256 * 1024
+
+@derive(Copy)
+priv struct Page {
+    start: u64
+    end: u64
+    flags: u8
+    serial: u32
+    seq: u64
+    granule: u64
+}
+
+priv struct Pages {
+    serial: u32
+    seq: u64 = 0
+    pending: Vec<u8> = []
+    packets: Vec<Vec<u8>> = []
+    granule: u64 = 0
+    last: bool = false
+}
+
+priv fn polynomial() -> [u32; 256] {
+    let table: [u32; 256] = [0; 256]
+    for i in 0..256 {
+        let value = i.to_u32() << 24
+        for _ in 0..8 {
+            let mask = if value >> 31 == 0 { 0u32 } else { 0x04c11db7u32 }
+            value = (value << 1) ^ mask
+        }
+        table[i] = value
+    }
+    table
+}
+
+priv const CHECKSUM: [u32; 256] = polynomial()
+
+priv fn checksum(bytes: [u8]) -> u32 {
+    let crc = 0u32
+    for i in 0..bytes.len() {
+        let x = if i >= 22 && i < 26 { 0u32 } else { bytes[i].to_u32() }
+        crc = (crc << 8) ^ CHECKSUM[((crc >> 24) ^ x).to_u64()]
+    }
+    crc
+}
+
+priv fn parse_page(data: [u8], at: u64) -> Option<Page> {
+    if data.len() < 27 || !data[..5].eq(b"OggS\x00") || data[5] > 7 { return .None }
+    let head = 27 + data[26].to_u64()
+    if head > data.len() || head == 27 { return .None }
+    let n = head
+    for x in data[27..head] { n += x.to_u64() }
+    if n > data.len() || checksum(data[..n]) != std.bytes.load_u32_le(data, 22) { return .None }
+    .Some(Page {
+        start: at, end: at + n, flags: data[5], serial: std.bytes.load_u32_le(data, 14)
+        seq: std.bytes.load_u32_le(data, 18).to_u64(), granule: std.bytes.load_u64_le(data, 6)
+    })
+}
+
+/// Search at most one maximum page length beyond an arbitrary byte offset.
+/// Retain enough lookahead to verify the candidate's complete checksum.
+priv fn find_page(mut src: Input, fd: std.os.Fd, start: u64) -> Option<Page> needs { std.sys.Fs } fails { Error } {
+    src.at = start
+    let length = std.num.min(src.size - start, 2 * PAGE_LIMIT)
+    let i = ensure(mut src, fd, length)?
+    let data = src.bytes[i..i + length]
+    let attempts = 0u64
+    for j in 0..std.num.min(length, PAGE_LIMIT + 1) {
+        if data[j] != 79 || j + 5 > length || !data[j..j + 5].eq(b"OggS\x00") { continue }
+        if attempts >= 32 { fail .Limit }
+        attempts += 1
+        if parse_page(data[j..], start + j) is .Some(p) { return .Some(p) }
+    }
+    .None
+}
+
+priv fn last_page(mut src: Input, fd: std.os.Fd, serial: u32) -> Page needs { std.sys.Fs } fails { Error } {
+    src.at = src.size.saturating_sub(PAGE_LIMIT)
+    let i = ensure(mut src, fd, src.size - src.at)?
+    let data = src.bytes[i..]
+    let attempts = 0u64
+    let j = data.len()
+    while j > 0 {
+        j -= 1
+        if data[j] != 79 || j + 5 > data.len() || !data[j..j + 5].eq(b"OggS\x00") { continue }
+        if attempts >= 32 { fail .Limit }
+        attempts += 1
+        if parse_page(data[j..], src.at + j) is .Some(p) && p.end == src.size {
+            if p.serial != serial || (p.flags & 4) == 0 || p.granule >= 1u64 << 52 { fail .Invalid }
+            return p
+        }
+    }
+    fail .Invalid
+}
+
+priv fn read_page(mut pages: Pages, mut src: Input, fd: std.os.Fd) needs { std.sys.Fs } fails { Error } {
+    if pages.last || src.at >= src.size { fail .Invalid }
+    let base = ensure(mut src, fd, 27)?
+    let head = 27 + src.bytes[base + 26].to_u64()
+    let i = ensure(mut src, fd, head)?
+    let size = head
+    for x in src.bytes[i + 27..i + head] { size += x.to_u64() }
+    let j = ensure(mut src, fd, size)?
+    let data = src.bytes[j..j + size]
+    let .Some(p) = parse_page(data, src.at) else { fail .Invalid }
+    if p.serial != pages.serial || p.seq != pages.seq || ((p.flags & 2) != 0) != (pages.seq == 0) ||
+        ((p.flags & 1) != 0) != !pages.pending.is_empty() { fail .Invalid }
+    pages.seq += 1
+    pages.last = (p.flags & 4) != 0
+    pages.granule = p.granule
+    pages.packets.clear()
+    let at = head
+    for x in data[27..head] {
+        let end = at + x.to_u64()
+        if pages.pending.len() + end - at > PACKET_LIMIT { fail .Limit }
+        pages.pending.push_bytes(data[at..end])
+        if x < 255 { pages.packets.push(move std.mem.take(mut pages.pending)) }
+        at = end
+    }
+    if pages.packets.is_empty() != (p.granule == std.u64.MAX) { fail .Invalid }
+    if pages.last != (p.end == src.size) || (pages.last && !pages.pending.is_empty()) { fail .Invalid }
+    src.at = p.end
+}
+
+priv fn batch(mut pages: Pages, mut src: Input, fd: std.os.Fd) needs { std.sys.Fs } fails { Error } {
+    for _ in 0..1024 {
+        read_page(mut pages, mut src, fd)?
+        if !pages.packets.is_empty() { return }
+    }
+    fail .Limit
+}

@@ -1,0 +1,48 @@
+namespace audiofile
+
+test "Ogg overlap, preskip and final granule survive alternating seeks" {
+    provide { std.sys.SystemFs } {
+        for path in ["vectors/t44100-2.ogg", "vectors/t48000-1.opus"] {
+            let stream = open(path, .Stereo48)?
+            defer stream.close()
+            assert stream.output_info().duration == .Exact(293904)
+            let all: Vec<f32> = []
+            loop {
+                let part = stream.read(8129)?
+                if part.is_empty() { break }
+                for x in part { all.push(x) }
+            }
+            assert all.len() == 293904 * 2
+            for at in [0u64, 145113, 293903, 53, 208314, 204, 999999, 115201] {
+                let landed = stream.seek(at)?
+                assert landed == std.num.min(293904, at)
+                let chunk = stream.read(1117)?
+                assert chunk.len() == 2 * std.num.min(1117, 293904 - landed)
+                for i in 0..chunk.len() { assert (chunk[i] - all[2 * landed + i]).abs() < 0.00001f32 }
+            }
+        }
+    }
+}
+
+test "Ogg missing EOS and corrupted pages are failures" {
+    provide { std.sys.SystemFs } {
+        for path in ["vectors/t44100-1.ogg", "vectors/t48000-2.opus"] {
+            let data = std.sys.Fs.read(path)?
+            provide { std.sys.MemFs } {
+                let i = data.len() / 2
+                data[i] ^= 64
+                std.sys.Fs.write("damage", data)?
+                let s = open("damage")?
+                defer s.close()
+                let detected = false
+                for _ in 0..6 {
+                    if (try s.read(64000)) is .Err(.Invalid) { detected = true; break }
+                }
+                assert detected
+                let _ = data.try_pop()
+                std.sys.Fs.write("truncated", data)?
+                assert rejected("truncated")
+            }
+        }
+    }
+}

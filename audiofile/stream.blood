@@ -2,7 +2,7 @@
 namespace audiofile
 
 @derive(Copy, Eq, Show)
-pub enum Format { Flac, Wave, Mp3 }
+pub enum Format { Flac, Wave, Mp3, Vorbis, Opus }
 
 @derive(Copy, Eq, Show)
 pub enum Duration { Exact(u64), Estimated(u64), Unknown }
@@ -29,6 +29,7 @@ pub linear struct Stream {
 priv struct Reader {
     info: Info
     input: Input
+    ogg: Option<Ogg> = .None
     mpeg: Option<Mpeg> = .None
     wave: Option<Wave> = .None
     lossless: Option<Lossless> = .None
@@ -71,6 +72,7 @@ pub fn open(path: str, output: Output = .Native) -> Stream needs { std.sys.Fs } 
     let _ = ensure(mut src, fd, 4)?
     let reader = if src.bytes[..4].eq(b"fLaC") { open_flac(move src, fd)? }
         else if src.bytes[..4].eq(b"RIFF") { open_wave(move src, fd)? }
+        else if src.bytes[..4].eq(b"OggS") { open_ogg(move src, fd)? }
         else if src.bytes[..3].eq(b"ID3") || korotkoff.mp3.is_frame(src.bytes) { open_mp3(move src, fd)? }
         else { fail .Unsupported }
     if reader.info.channels < 1 || reader.info.channels > 2 ||
@@ -94,6 +96,10 @@ priv fn refill(mut r: Reader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails 
     r.pcm.clear()
     r.head = 0
     if r.wave is .Some(w) { return next_wave(w, mut r.input, fd, mut r.pcm)? }
+    if std.mem.take(mut r.ogg) is .Some(g) {
+        defer r.ogg = .Some(g)
+        return next_ogg(mut g, mut r.input, fd, mut r.pcm)?
+    }
     if std.mem.take(mut r.mpeg) is .Some(m) {
         defer r.mpeg = .Some(m)
         return next_mp3(mut m, mut r.input, fd, mut r.pcm)?
@@ -129,7 +135,10 @@ priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64, cancelled: () -> bool) n
     r.pcm.clear()
     r.head = 0
     if r.wave is .Some(w) { r.input.at = w.start + frame * w.stride; r.position = frame; return }
-    if std.mem.take(mut r.mpeg) is .Some(m) {
+    if std.mem.take(mut r.ogg) is .Some(g) {
+        r.position = seek_ogg(mut g, mut r.input, fd, frame, cancelled)?
+        r.ogg = .Some(g)
+    } else if std.mem.take(mut r.mpeg) is .Some(m) {
         r.position = seek_mp3(mut m, mut r.input, fd, frame, cancelled)?
         r.mpeg = .Some(m)
     } else {
@@ -138,6 +147,7 @@ priv fn jump(mut r: Reader, fd: std.os.Fd, target: u64, cancelled: () -> bool) n
         r.lossless = .Some(d)
     }
     while r.position < frame {
+        if cancelled() { fail .Cancelled }
         if !refill(mut r, fd)? { break }
         let take = std.num.min(frame - r.position, r.pcm.len() / r.info.channels)
         r.head = take * r.info.channels
