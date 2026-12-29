@@ -4,10 +4,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
     try {
-        let stream = audiofile.open(args[0])?
+        let stereo = args.len() > 1 && args[1] == "--stereo"
+        let stream = audiofile.open(args[0], if stereo { .Stereo48 } else { .Native })?
         defer stream.close()
-        std.sys.Stdio.eprintln("${stream.info()}")
-        for i in 1..args.len() {
+        std.sys.Stdio.eprintln("${stream.output_info()}")
+        let first = if stereo { 2u64 } else { 1u64 }
+        for i in first..args.len() {
             let before = stream.bytes_read()
             let start = std.perf.now_ns()
             let frame = stream.seek(args[i].parse_u64() ?? 0)?

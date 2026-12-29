@@ -1,0 +1,58 @@
+/// Write synchronized 24-bit stereo WAV and FLAC benchmarks in bounded
+/// space. Run with two fresh file paths and a count of 4096-frame blocks.
+namespace example.fixtures
+
+priv fn signal() -> Vec<u8> {
+    let pcm: Vec<u8> = []
+    for i in 0..4096 {
+        let phase = i.to_f64() * 2.0 * std.f64.PI / 4096.0
+        for value in [(39.0 * phase).sin(), (97.0 * phase).cos()] {
+            let x = (value * 2200000.0).round().to_i64()
+            pcm.push_u24_le((if x < 0 { x + 16777216 } else { x }).to_u32())
+        }
+    }
+    pcm
+}
+
+priv fn riff(bytes: u32) -> Vec<u8> {
+    let header: Vec<u8> = []
+    header.push_str("RIFF")
+    header.push_u32_le(36 + bytes)
+    header.push_str("WAVEfmt ")
+    header.push_u32_le(16)
+    header.push_u16_le(1)
+    header.push_u16_le(2)
+    header.push_u32_le(44100)
+    header.push_u32_le(44100 * 6)
+    header.push_u16_le(6)
+    header.push_u16_le(24)
+    header.push_str("data")
+    header.push_u32_le(bytes)
+    header
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() != 3 { return 2 }
+    let blocks = args[2].parse_u64() ?? return 2
+    if blocks == 0 || blocks > 170000 { return 2 }
+    let frames = blocks * 4096
+    let a = std.sys.Fs.open(args[0], .CreateNew) ?? return 1
+    defer std.sys.Fs.close_quiet(move a)
+    let b = std.sys.Fs.open(args[1], .CreateNew) ?? return 1
+    defer std.sys.Fs.close_quiet(move b)
+    let e = flac.Encoder.new(flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: 24 }) ?? return 1
+    let header = e.stream_header().to_vec()
+    // The length is known up front. Leave MD5 and packet sizes unspecified.
+    header.put_u32_be(22, frames.to_u32())
+    std.sys.Fs.write_all(a, riff((frames * 6).to_u32())) ?? return 1
+    std.sys.Fs.write_all(b, header) ?? return 1
+    let pcm = signal()
+    let packet: Vec<u8> = []
+    for _ in 0..blocks {
+        let _ = e.encode_frame_into(pcm, mut packet) ?? return 1
+        std.sys.Fs.write_all(a, pcm) ?? return 1
+        std.sys.Fs.write_all(b, packet) ?? return 1
+    }
+    0
+}

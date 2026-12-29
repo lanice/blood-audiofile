@@ -92,6 +92,10 @@
           blood test
           blood build example.main --release -o inspect
           blood build example.probe.main --release -o probe
+          blood build example.fixtures.main --release -o fixtures
+          ./fixtures check.wav check.flac 2
+          ./inspect check.flac --stereo 1 2400
+          ./probe check.wav stereo
           ./inspect vectors/t44100-2.mp3 0 123457
           ./probe vectors/t48000-2.opus stereo
         '';

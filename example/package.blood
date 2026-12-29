@@ -1,1 +1,7 @@
-Package { name: "example", deps: [Dep { name: "audiofile", caps: [.Fs] }] }
+Package {
+    name: "example"
+    deps: [
+        Dep { name: "audiofile", caps: [.Fs] }
+        Dep { name: "flac", source: .Blood, caps: [] }
+    ]
+}
