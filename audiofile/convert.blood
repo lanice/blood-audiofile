@@ -89,8 +89,8 @@ priv fn render(mut s: Stream, frames: u64) -> Vec<f32> needs { std.sys.Fs } fail
     if s.output is .Native { data } else { stereo(move data, s.reader.info.channels) }
 }
 
-priv fn reposition(mut s: Stream, frame: u64) needs { std.sys.Fs } fails { Error } {
-    let .Some(c) = std.mem.take(mut s.converter) else { return jump(mut s.reader, s.fd, frame)? }
+priv fn reposition(mut s: Stream, frame: u64, cancelled: () -> bool) needs { std.sys.Fs } fails { Error } {
+    let .Some(c) = std.mem.take(mut s.converter) else { return jump(mut s.reader, s.fd, frame, cancelled)? }
     defer s.converter = .Some(c)
     c.queue.clear()
     c.head = 0
@@ -100,7 +100,7 @@ priv fn reposition(mut s: Stream, frame: u64) needs { std.sys.Fs } fails { Error
     // target. This reconstructs the history even for backward seeks.
     let target = if s.reader.info.duration is .Exact(n) { std.num.min(frame, scaled(n)) } else { frame }
     let base = (target / 160).saturating_sub(1) * 147
-    jump(mut s.reader, s.fd, base)?
+    jump(mut s.reader, s.fd, base, cancelled)?
     c.position = scaled(s.reader.position)
     if s.reader.position == base && c.position < target {
         let _ = filtered(mut c, mut s.reader, s.fd, target - c.position)?

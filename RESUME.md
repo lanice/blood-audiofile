@@ -21,3 +21,13 @@ and sought in long FLAC at d3590f1. WAV and malformed input tests pass (4/4).
 Stereo48 conversion uses the pinned audio.MonoResampler, ceil tail and
 phase-aligned history. Five tests, check and lint pass. Next integrate
 the first path in SirenSynth, then add compressed packet readers.
+
+SirenSynth snapshot e29a4fe integrated in a bounded, scoped worker pool.
+Release headless FLAC, all 34 integration cases and six decoder/Preview
+cases passed. Next add MPEG-1 Layer III and Ogg, then refresh the snapshot.
+
+MP3 uses public State.decode to reject hidden failures. Seek walks headers
+once, caches up to 4096 sparse points, prerolls 14 packets. 7 tests pass.
+Four independent VBR comparisons matched lengths and peaked below 1.2e-6
+absolute difference. Four FLAC decodes were identical to reference PCM.
+Next implement Ogg page validation, granules, Vorbis overlap and Opus skip.

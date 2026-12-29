@@ -1,0 +1,178 @@
+namespace audiofile
+
+priv const SAMPLES: u64 = 1152
+priv const MP3_DELAY: u64 = 529
+
+priv struct Mpeg {
+    first: korotkoff.mp3.Header
+    decoder: korotkoff.mp3.State = korotkoff.mp3.State {}
+    block: Vec<f32>
+    end: u64
+    lead: u64 = 0
+    stop: Option<u64> = .None
+    packets: Option<u64> = .None
+    index: u64 = 0
+    offsets: Vec<u64> = []
+    step: u64 = 128
+}
+
+priv fn mp3_header(data: [u8]) -> korotkoff.mp3.Header fails { Error } {
+    if !korotkoff.mp3.is_frame(data) { fail .Invalid }
+    let h = korotkoff.mp3.Header { b1: data[1].to_u32(), b2: data[2].to_u32(), b3: data[3].to_u32() }
+    if !h.mpeg1() || h.free() { fail .Unsupported }
+    h
+}
+
+priv fn skip_id3(mut src: Input, fd: std.os.Fd) needs { std.sys.Fs } fails { Error } {
+    for _ in 0..8 {
+        let i = ensure(mut src, fd, 10)?
+        if !src.bytes[i..i + 3].eq(b"ID3") { return }
+        let n = 0u64
+        for byte in src.bytes[i + 6..i + 10] {
+            if byte > 127 { fail .Invalid }
+            n = (n << 7) | byte.to_u64()
+        }
+        if src.bytes[i + 3] == 4 && (src.bytes[i + 5] & 16) != 0 { n += 10 }
+        src.at += 10 + n
+        if src.at > METADATA { fail .Limit }
+    }
+    fail .Limit
+}
+
+/// Skip the metadata-only frame. LAME stores the encoder delay and end
+/// padding before the Layer III synthesis delay is accounted for.
+priv fn xing(mut m: Mpeg, p: [u8]) -> bool fails { Error } {
+    let side = if m.first.mono() { 21u64 } else { 36u64 }
+    if p.len() < side + 8 { fail .Invalid }
+    if !p[side..side + 4].eq(b"Xing") && !p[side..side + 4].eq(b"Info") {
+        if p[36..40].eq(b"VBRI") { fail .Unsupported }
+        return false
+    }
+    let flags = std.bytes.load_u32_be(p, side + 4)
+    let at = side + 8
+    if (flags & 1) != 0 {
+        if at + 4 > p.len() { fail .Invalid }
+        let count = std.bytes.load_u32_be(p, at).to_u64()
+        if count == 0 { fail .Invalid }
+        m.packets = .Some(count)
+        m.stop = .Some(count * SAMPLES)
+        at += 4
+    }
+    if (flags & 2) != 0 { at += 4 }
+    if (flags & 4) != 0 { at += 100 }
+    if (flags & 8) != 0 { at += 4 }
+    if at > p.len() { fail .Invalid }
+    if at + 24 <= p.len() && m.stop is .Some(total) &&
+        (p[at..at + 4].eq(b"LAME") || p[at..at + 4].eq(b"Lavc") || p[at..at + 4].eq(b"Lavf")) {
+        let gap = std.bytes.load_u24_be(p, at + 21).to_u64()
+        if gap != 0 {
+            m.lead = (gap >> 12) + MP3_DELAY
+            let tail = (gap & 4095).saturating_sub(MP3_DELAY)
+            if m.lead + tail >= total { fail .Invalid }
+            m.stop = .Some(total - tail)
+        }
+    }
+    true
+}
+
+priv fn open_mp3(move src: Input, fd: std.os.Fd) -> Reader needs { std.sys.Fs } fails { Error } {
+    let end = src.size
+    if end >= 128 {
+        src.at = end - 128
+        let tag = ensure(mut src, fd, 3)?
+        if src.bytes[tag..tag + 3].eq(b"TAG") { end -= 128 }
+        src.at = 0
+    }
+    skip_id3(mut src, fd)?
+    let i = ensure(mut src, fd, 4)?
+    let first = mp3_header(src.bytes[i..i + 4])?
+    let channels = first.channels()
+    let m = Mpeg { first, end, block: Vec.filled(channels * SAMPLES, 0.0f32) }
+    let len = first.size(0)
+    let j = ensure(mut src, fd, len)?
+    if xing(mut m, src.bytes[j..j + len])? { src.at += len }
+    if src.at >= end { fail .Invalid }
+    let _ = packet_header(m, mut src, fd)?
+    m.offsets.push(src.at)
+    let duration: Duration = if m.stop is .Some(n) { .Exact(n - m.lead) }
+        else { .Estimated((end - src.at) * SAMPLES / len) }
+    let info = Info { format: .Mp3, rate: first.rate(), channels, duration }
+    Reader { info, input: src, mpeg: .Some(m) }
+}
+
+priv fn packet_header(m: Mpeg, mut src: Input, fd: std.os.Fd) -> korotkoff.mp3.Header
+    needs { std.sys.Fs } fails { Error } {
+    let i = ensure(mut src, fd, 4)?
+    let h = mp3_header(src.bytes[i..i + 4])?
+    if !m.first.fits(h) || h.channels() != m.first.channels() || src.at + h.size(0) > m.end { fail .Invalid }
+    if m.packets is .Some(count) && (m.index >= count || (m.index + 1 == count) != (src.at + h.size(0) == m.end)) {
+        fail .Invalid
+    }
+    h
+}
+
+/// Only store every 128th offset. Double spacing on saturation so the
+/// index never exceeds 32 KiB, regardless of track length.
+priv fn advance_mp3(mut m: Mpeg, mut src: Input, len: u64) {
+    src.at += len
+    m.index += 1
+    if m.index != m.offsets.len() * m.step { return }
+    if m.offsets.len() == 4096 {
+        m.offsets = [m.offsets[i * 2] for i in 0..2048]
+        m.step *= 2
+    }
+    m.offsets.push(src.at)
+}
+
+/// State.decode reports reservoir misses directly. Packets.feed hides
+/// errors before the first successful frame and cannot distinguish them.
+priv fn decode_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails { Error } {
+    let h = packet_header(m, mut src, fd)?
+    let size = h.size(0)
+    let i = ensure(mut src, fd, size)?
+    let ok = m.decoder.decode(h, src.bytes[i..i + size], mut m.block)
+    advance_mp3(mut m, mut src, size)
+    ok
+}
+
+priv fn next_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f32>) -> bool
+    needs { std.sys.Fs } fails { Error } {
+    while src.at < m.end {
+        let start = m.index * SAMPLES
+        if !decode_mp3(mut m, mut src, fd)? { fail .Invalid }
+        let a = std.num.min(SAMPLES, m.lead.saturating_sub(start))
+        let b = if m.stop is .Some(n) { std.num.min(SAMPLES, n.saturating_sub(start)) } else { SAMPLES }
+        if a >= b { continue }
+        let ch = m.first.channels()
+        for x in m.block[a * ch..b * ch] {
+            if !x.is_finite() { fail .Invalid }
+            pcm.push(std.f32.clamp(x, -4.0f32, 4.0f32))
+        }
+        return true
+    }
+    if m.packets is .Some(n) && n != m.index { fail .Invalid }
+    false
+}
+
+priv fn seek_mp3(mut m: Mpeg, mut src: Input, fd: std.os.Fd, frame: u64, cancelled: () -> bool) -> u64
+    needs { std.sys.Fs } fails { Error } {
+    // Walk only headers up to the preroll. Even the lowest supported
+    // bitrate supplies over 511 reservoir bytes in ten packets.
+    let target = frame.saturating_add(m.lead) / SAMPLES
+    let warm = target.saturating_sub(14)
+    let k = std.num.min(warm / m.step, m.offsets.len() - 1)
+    m.index = k * m.step
+    src.at = m.offsets[k]
+    m.decoder.reset()
+    while m.index < warm && src.at < m.end {
+        if m.index % 128 == 0 && cancelled() { fail .Cancelled }
+        let h = packet_header(m, mut src, fd)?
+        advance_mp3(mut m, mut src, h.size(0))
+    }
+    let full = m.index == 0
+    while m.index < target && src.at < m.end {
+        if decode_mp3(mut m, mut src, fd)? { full = true }
+        else if full || m.index + 2 >= target { fail .Invalid }
+    }
+    (m.index * SAMPLES).saturating_sub(m.lead)
+}

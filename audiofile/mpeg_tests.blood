@@ -1,0 +1,36 @@
+namespace audiofile
+
+test "VBR counts exclude encoder delay and padding, jumps restore reservoir state" {
+    provide { std.sys.SystemFs } {
+        let s = open("vectors/t44100-2.mp3")?
+        defer s.close()
+        assert s.info().duration == .Exact(270024)
+        let start = s.read(2000)?
+        assert start.len() == 4000
+        assert s.seek(143215)? == 143215
+        let mid = s.read(960)?
+        assert s.seek(270023)? == 270023
+        assert s.read(16)?.len() == 2
+        assert s.read(10)?.is_empty()
+        assert s.seek(0)? == 0
+        assert s.read(2000)? == start
+        for _ in 0..3 { let _ = s.read(47000)? }
+        let _ = s.read(215)?
+        assert s.read(960)? == mid
+        assert (try s.seek_until(4, { => true })) is .Err(.Cancelled)
+    }
+}
+
+test "MPEG Layer III incomplete last packet fails even after playable audio" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("vectors/t48000-1.mp3")?
+        let _ = data.try_pop()
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("cut", data)?
+            let s = open("cut")?
+            defer s.close()
+            assert s.read(960)?.len() == 960
+            assert (try s.seek(293904)) is .Err(.Invalid)
+        }
+    }
+}
