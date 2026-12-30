@@ -23,6 +23,7 @@ Package {
 }
 END
 git -C "$root" show "$revision:example/main.blood" > main.blood
+git -C "$root" show "$revision:example/probe.blood" > probe.blood
 blood pkg lock
 blood pkg fetch
 grep -F "$revision" package.lock
@@ -35,3 +36,5 @@ export BLOOD_OFFLINE=1
 blood check
 blood build example.main --release -o "$work/play"
 "$work/play" "$@"
+blood build example.probe.main --release -o "$work/probe"
+"$work/probe" "$1" scan

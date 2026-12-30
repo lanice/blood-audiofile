@@ -108,7 +108,21 @@ def prepare(work, copies):
         extend(original, work / f"long.{ext}", copies)
 
 
-def verify(work, source, frames, points):
+def edge(stream, frames, reverse):
+    """Find one −60 dBFS boundary in the independently rendered stereo PCM."""
+    for offset in range(0, frames, 4096):
+        count = min(4096, frames - offset)
+        start = frames - offset - count if reverse else offset
+        stream.seek(start * 8)
+        samples = array("f", stream.read(count * 8))
+        indexes = reversed(range(count)) if reverse else range(count)
+        for i in indexes:
+            if max(abs(samples[2 * i]), abs(samples[2 * i + 1])) >= 0.001:
+                return start + i + int(reverse)
+    return 0
+
+
+def verify(work, source, frames, points, span):
     """Read linear output from disk so verification doesn't require a PCM-sized heap."""
     raw = work / "linear"
     snippet = work / "part"
@@ -116,6 +130,7 @@ def verify(work, source, frames, points):
     assert raw.stat().st_size == 8 * frames
     peak = 0
     with raw.open("rb") as stream:
+        assert span == (edge(stream, frames, False), edge(stream, frames, True))
         for at in points:
             stream.seek(at * 8)
             expected = stream.read(2603 * 8)
@@ -140,11 +155,17 @@ def verify(work, source, frames, points):
 
 def measure(work, source, repeats, check):
     runs = []
+    scans = []
     for _ in range(repeats):
         report = run("time", "-f", "rss_kib=%M", work / "probe", source, "stereo")
         runs.append({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", report)})
+        report = run("time", "-f", "rss_kib=%M", work / "probe", source, "scan")
+        scans.append({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", report)})
     n = runs[0]["frames"]
     assert n and all(r["frames"] == n for r in runs)
+    span = (scans[0]["start"], scans[0]["end"])
+    for scan in scans:
+        assert scan["frames"] == n and (scan["start"], scan["end"]) == span
     rate = n / 48000 * 1e6 / statistics.median(r["total_us"] for r in runs)
     first = statistics.median(r["first_us"] for r in runs)
     worst = max(r["worst_us"] for r in runs)
@@ -156,7 +177,7 @@ def measure(work, source, repeats, check):
     seeks = [list(map(int, row)) for row in re.findall(pattern, log)]
     for at, (landed, samples, _, _) in zip(points, seeks, strict=True):
         assert landed == min(at, n) and samples == min(960, n - landed) * 2
-    peak = verify(work, source, n, points) if check else "-"
+    peak = verify(work, source, n, points, span) if check else "-"
     print(
         source.name,
         source.stat().st_size,
@@ -169,6 +190,9 @@ def measure(work, source, repeats, check):
         *seeks[1][2:],
         *seeks[4][2:],
         peak,
+        round(statistics.median(r["total_us"] for r in scans)),
+        max(r["worst_us"] for r in scans),
+        max(r["rss_kib"] for r in scans),
         flush=True,
     )
 
@@ -186,7 +210,7 @@ def main():
         prepare(work, args.copies)
         print(
             "file bytes frames first_us worst_read_us realtime_x rss_KiB worst_seek_us "
-            "mid_bytes mid_us repeat_bytes repeat_us max_error"
+            "mid_bytes mid_us repeat_bytes repeat_us max_error scan_us worst_scan_block_us scan_rss_KiB"
         )
         for ext in ("wav", "flac", "mp3", "ogg", "opus"):
             for label in ("short", "long"):

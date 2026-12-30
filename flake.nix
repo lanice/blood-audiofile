@@ -96,6 +96,8 @@
           ./fixtures check.wav check.flac 2
           ./inspect check.flac --stereo 1 2400
           ./probe check.wav stereo
+          ./probe check.flac scan
+          ./probe vectors/t44100-2.ogg scan
           ./inspect vectors/t44100-2.mp3 0 123457
           ./probe vectors/t48000-2.opus stereo
         '';
