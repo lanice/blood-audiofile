@@ -42,8 +42,13 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
   only the samples needed for the outer matching span. e950154 adds
   the release probe and verification. All 30 tests passed uncached in
   five modes. Independent PCM, 360 jumps, 110 converted seeks and scan
-  spans passed. See BENCHMARKS.md for timings. Next verify the Git
-  consumer and Nix, refresh SirenSynth and compare installed scans.
+  spans passed. See BENCHMARKS.md for timings. c8fc89c passed a fresh
+  Git consumer and offline Nix checks. SirenSynth 46ef571 uses summaries
+  and f07a472 admits one to three files with separate playback capacity.
+  Under pressure 150 Scene switches had zero silent frames after onset.
+- a079fb4 removes the extra Ogg PCM buffer. Cache exact digital silence
+  per filter window to bound the cost of tiny scans. Next rerun release
+  timings, checks and the installed comparison on the new pin.
 
 No implementation blocker. Kernel I/O can delay cancellation and joins.
 For each new revision run the README checks and scripts/consumer before

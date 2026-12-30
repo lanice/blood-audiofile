@@ -31,9 +31,7 @@ priv fn scan_blocks(mut s: Stream, frames: u64, matches: (f32) -> bool, cancelle
     if std.mem.take(mut s.converter) is .Some(c) {
         defer s.converter = .Some(c)
         filtered(mut c, mut s.reader, s.fd, frames, cancelled) { block, head, count =>
-            // Include the overlap in this check. Silence next to a
-            // transient can contain ringing on either side of it.
-            if block.window.all({ x => x == 0.0f32 }) {
+            if block.silent {
                 let hit = matches(0.0f32)
                 result.include(count, { _ => hit })
             } else {

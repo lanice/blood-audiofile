@@ -100,3 +100,26 @@ test "scan bounds, cancellation and midstream decoder errors follow read semanti
         }
     }
 }
+
+test "single-frame silence scans and reads preserve ringing before and after a transient" {
+    provide { std.sys.MemFs } {
+        let signal = Vec.filled(4 * BLOCK, 0u32)
+        signal[2 * BLOCK - 1] = 0x40000000
+        std.sys.Fs.write("spike", signed_wave(44100, 1, 16, signal))?
+        let s = open("spike", .Stereo48)?
+        defer s.close()
+        let original = open("spike")?
+        defer original.close()
+        let expected = reference_channel(original.read(signal.len())?, 1, 0)
+        for i in 0..expected.len() {
+            if i % 2 == 0 {
+                let part = s.scan(1, { x => x == 0.0f32 })?
+                assert part.frames == 1 && (part.span is .Some) == (expected[i] == 0.0f32)
+            } else {
+                assert s.read(1)? == [expected[i], expected[i]]
+            }
+        }
+        assert s.seek(0)? == 0
+        assert s.scan(160, { x => x == 0.0f32 })?.span == .Some((0, 160))
+    }
+}

@@ -34,6 +34,7 @@ priv struct Converter {
     head: u64 = 0
     frames: u64 = 0
     done: bool = false
+    silent: bool = false
     position: u64 = 0
 }
 
@@ -59,6 +60,9 @@ priv fn advance(mut c: Converter, mut r: Reader, fd: std.os.Fd, cancelled: () ->
     let n = pull(mut r, fd, mut c.window[2 * start..2 * WINDOW_END], 2, cancelled)?
     let end = start + n
     c.head = 0
+    // Test once per window even for single-frame reads. Include the
+    // overlap. A transient outside the requested frames can ring into them.
+    c.silent = c.window[..2 * end].all({ x => x == 0.0f32 })
     if end == WINDOW_END {
         c.frames = scaled(BLOCK)
     } else {
@@ -74,6 +78,7 @@ priv fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0f32 } }
 /// Equivalent to two audio.MonoResampler filters. Use the same weights
 /// and f64 summation order, visiting both channels in one contiguous pass.
 priv fn sample_stereo(c: Converter, i: u64) -> (f32, f32) {
+    if c.silent { return (0.0f32, 0.0f32) }
     let tick = i * 147
     let at = 2 * (tick / 160)
     let phase = (tick % 160) * TAPS
