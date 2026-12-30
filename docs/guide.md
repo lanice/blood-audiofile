@@ -34,7 +34,7 @@ Package {
             name: "audiofile"
             source: .Git {
                 url: "https://github.com/lanice/blood-audiofile.git"
-                tag: "v0.1.2"
+                tag: "v0.1.3"
                 path: "audiofile"
             }
             caps: [.Fs]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+The Nix development shell no longer pulls in the compiler's whole build
+environment. No decoder or API changes.
+
 ## 0.1.2
 
 Build and test with Blood 0.0.27, including its `audio` and `flac` packages
