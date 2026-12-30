@@ -225,3 +225,48 @@ test "valid checksums cannot hide a page sequence gap or a concealed packet erro
         }
     }
 }
+
+test "Opus drops whole packets before pre-skip and at EOF without leaking their samples into reads" {
+    provide { std.sys.SystemFs } {
+        let path = "vectors/t48000-2.opus"
+        let data = std.sys.Fs.read(path)?
+        let original = open(path)?
+        defer original.close()
+        let _ = original.read(1920)?
+        let expected = original.read(2201)?
+        let assert .Some(first) = parse_page(data, 0)
+        let offset = 27 + data[26].to_u64() + 10
+        let skip = std.bytes.load_u16_le(data, offset) + 1920
+        data.put_u16_le(offset, skip)
+        data.put_u32_le(22, checksum(data[..first.end]))
+        let at = first.end
+        let end = 0u64
+        while at < data.len() {
+            let assert .Some(p) = parse_page(data[at..], at)
+            if p.end == data.len() {
+                // The fixture uses 960-frame packets and a short last packet.
+                end = p.granule / 960 * 960
+                assert end < p.granule
+                data.put_u64_le(at + 6, end)
+                let crc = checksum(data[at..])
+                data.put_u32_le(at + 22, crc)
+            }
+            at = p.end
+        }
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("cut", data)?
+            let s = open("cut")?
+            defer s.close()
+            assert s.read(2201)? == expected
+            let frames = end - skip.to_u64()
+            assert s.info().duration == .Exact(frames)
+            while s.position() < frames {
+                let part = s.scan(48000, { _ => true })?
+                assert part.frames > 0 && part.span == .Some((0, part.frames))
+            }
+            assert s.position() == frames
+            assert s.read(1)?.is_empty() && s.read(960)?.is_empty()
+            assert s.seek(0)? == 0 && s.read(2201)? == expected
+        }
+    }
+}

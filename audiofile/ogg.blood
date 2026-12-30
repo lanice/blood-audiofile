@@ -15,7 +15,6 @@ priv struct Ogg {
     stop: u64 = 0
     cursor: u64 = 0
     packet: u64 = 0
-    scratch: Vec<f32> = []
 }
 
 priv fn initial_vorbis(id: [u8], setup: [u8], packets: Vec<Vec<u8>>) -> u64 fails { Error } {
@@ -95,19 +94,18 @@ priv fn open_ogg(move src: Input, fd: std.os.Fd) -> Reader needs { std.sys.Fs } 
     Reader { info, input: src, ogg: .Some(g) }
 }
 
-priv fn decode_packet(mut g: Ogg, i: u64) -> u64 fails { Error } {
-    g.scratch.clear()
+priv fn decode_packet(mut g: Ogg, i: u64, mut pcm: Vec<f32>) -> u64 fails { Error } {
     let data = g.pages.packets[i]
     if data.is_empty() { fail .Invalid }
     if std.mem.take(mut g.opus) is .Some(d) {
         defer g.opus = .Some(d)
-        let count = d.feed(data, mut g.scratch)
+        let count = d.feed(data, mut pcm)
         if d.bad != 0 || count == 0 { fail .Invalid }
         return count
     }
     let .Some(v) = std.mem.take(mut g.vorbis) else { fail .Invalid }
     defer g.vorbis = .Some(v)
-    let count = v.feed(data, mut g.scratch)
+    let count = v.feed(data, mut pcm)
     if v.bad != 0 { fail .Invalid }
     count
 }
@@ -122,7 +120,8 @@ priv fn next_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f32>) -
             g.packet = 0
         }
         let i = g.packet
-        let count = decode_packet(mut g, i)?
+        let count = decode_packet(mut g, i, mut pcm)?
+        if pcm.len() != count * g.channels { fail .Invalid }
         g.packet += 1
         let at = g.cursor
         g.cursor += count
@@ -134,13 +133,13 @@ priv fn next_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, mut pcm: Vec<f32>) -
         } else if g.cursor > g.stop { fail .Invalid }
         let a = std.num.min(count, g.zero.saturating_sub(at))
         let b = std.num.min(count, g.stop.saturating_sub(at))
-        if b > a {
-            for x in g.scratch[a * g.channels..b * g.channels] {
-                if !x.is_finite() { fail .Invalid }
-                pcm.push(x)
-            }
-            return true
-        }
+        // Feed directly into the reader's reusable block. Only a
+        // partial start packet needs to move the decoded samples.
+        if b <= a { pcm.clear(); continue }
+        if a > 0 { pcm = pcm[a * g.channels..b * g.channels].to_vec() }
+        else { pcm.truncate(b * g.channels) }
+        if !pcm.all({ x => x.is_finite() }) { fail .Invalid }
+        return true
     }
 }
 
@@ -182,7 +181,8 @@ priv fn seek_ogg(mut g: Ogg, mut src: Input, fd: std.os.Fd, frame: u64, cancelle
         g.packet = g.pages.packets.len()
         if g.vorbis is .Some {
             let last = g.packet - 1
-            let _ = decode_packet(mut g, last)?
+            let primer: Vec<f32> = []
+            let _ = decode_packet(mut g, last, mut primer)?
         }
         g.cursor = p.granule + g.bias
         return g.cursor - g.zero
