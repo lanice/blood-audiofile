@@ -14,25 +14,13 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
 - Independent native PCM comparisons and 360 synthetic seek checks passed.
   SILK can differ from uninterrupted playback. A fresh libopus restart
   agreed within 9e-8. Keep 500 ms of Opus preroll.
-- c34200d tightened MP3 preroll error reporting. scripts/measure.py
-  --verify passed 110 converted seeks, 155–228x real time on the long
-  inputs and peak RSS below 3 MiB. See BENCHMARKS.md.
-- df5eced passed standalone nix flake check -L, nix build --no-link,
-  both fresh Git installation examples, blood check and lint (0 findings),
-  release builds and all 23 uncached tests in development, release,
-  ASan, UBSan and guard modes. This handoff update changes no source.
 - SirenSynth migrated scans, preserved unsupported entries, versioned
-  analysis and changed installed checks to synthetic fixtures. Nix,
-  desktop, Controller and five-minute local/voice soaks passed. A rapid
-  switch stall was fixed by releasing fully buffered fades at 56f4de4.
-  Concurrent workers passed 10 repeats, single-CPU release and ASan.
-- c334e5d passed both Git consumer and packaged archive checks. The app
-  then gained a regression test and fix for timeouts behind stalled I/O.
-- 7bdad66 validates the full extensible WAVE declaration. 72a4576 tests
-  shifted Ogg granules. All 25 tests passed uncached in all five modes,
-  with clean check, lint and release builds. Independent PCM, 360 jumps
-  and all 110 measured seeks passed again. See BENCHMARKS.md for results
-  under concurrent load.
+  analysis and replaced external fixtures. Nix, desktop, Controller and
+  offline voice soaks passed. 56f4de4 released fully buffered fades.
+  f7c49f9 fixed timeouts behind stalled I/O.
+- c34200d tightened MP3 preroll errors, 7bdad66 validates extensible
+  WAVE and 72a4576 tests shifted granules. 72bb029 passed the fresh Git
+  and standalone archive checks. It is the initial Blood timing baseline.
 - Analysis follow-up after 72bb029. A sampled release profile attributed
   90.5% of 44.1 kHz WAV time to MonoResampler.emit_next. A contiguous
   stereo window cut full conversion from ~3.8 s to 1.1 s for 613 s WAV.
@@ -50,8 +38,13 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
   silence once per window. All 32 tests passed uncached in development,
   release, ASan, UBSan and guard modes. Clean check, lint, release builds,
   20 byte-identical comparisons, 110 converted seeks and scan verification.
-  See BENCHMARKS.md. Next verify this documentation revision with Nix and
-  the fresh consumer, refresh the snapshot and run the installed comparison.
+- 8fb75f9 passed standalone Nix build and checks, fresh Git consumers,
+  512 cancellations under a 24-fd limit, 360 more jumps and the 8.73 h
+  sparse VBR test (50 ms initial jump, 0.23 ms repeat, 2372 KiB RSS).
+  The installed comparison against 72bb029 reduced analysis from 19.69
+  to 3.55 s for 51 minutes of synthetic Tracks, with identical cache
+  entries. See BENCHMARKS.md and SirenSynth docs/audiofile-comparison.md.
+  Opus cost remains dominated by the pinned packet decoder.
 
 No implementation blocker. Kernel I/O can delay cancellation and joins.
 For each new revision run the README checks and scripts/consumer before

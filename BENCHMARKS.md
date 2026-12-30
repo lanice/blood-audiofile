@@ -2,10 +2,9 @@
 
 These are local observations on an Intel Core i7-12700H, NixOS x86_64,
 Blood 0.0.26 release builds at a00afdf. Files were on a warm local
-filesystem. Startup
-excludes process launch and includes opening the source, initializing the
-decoder and converter, and the first read. A drive that
-needs to wake or a remote mount may take much longer.
+filesystem. Startup excludes process launch and includes opening the
+source, initializing the decoder and converter, and the first read. A drive
+that needs to wake or a remote mount may take much longer.
 
 ## Reproduce
 
