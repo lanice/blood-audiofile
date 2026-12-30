@@ -109,32 +109,50 @@ priv fn refill(mut r: Reader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails 
     next_flac(mut d, mut r.input, fd, mut r.pcm)?
 }
 
+/// Visit consecutive complete frames without making a second PCM copy.
+priv fn blocks(mut r: Reader, fd: std.os.Fd, frames: u64, cancelled: () -> bool, visit: ([f32]) -> ())
+    needs { std.sys.Fs } fails { Error } {
+    let left = frames
+    while left > 0 {
+        if cancelled() { fail .Cancelled }
+        if r.head == r.pcm.len() && !refill(mut r, fd)? { break }
+        let n = std.num.min(left, (r.pcm.len() - r.head) / r.info.channels)
+        if n == 0 { fail .Invalid }
+        let end = r.head + n * r.info.channels
+        visit(r.pcm[r.head..end])
+        r.head = end
+        r.position += n
+        left -= n
+    }
+}
+
+priv fn split_mono(x: f32) -> f32 { x * 0.70710678f32 }
+
 /// Fill a native or stereo window. The caller owns the buffer, including
 /// any unwritten portion after a short final read.
 priv fn pull(mut r: Reader, fd: std.os.Fd, mut dst: [f32], channels: u64, cancelled: () -> bool) -> u64
     needs { std.sys.Fs } fails { Error } {
-    let frames = dst.len() / channels
+    let split = channels != r.info.channels
     let written = 0u64
-    while written < frames {
-        if cancelled() { fail .Cancelled }
-        if r.head == r.pcm.len() && !refill(mut r, fd)? { break }
-        let n = std.num.min(frames - written, (r.pcm.len() - r.head) / r.info.channels)
-        if n == 0 { fail .Invalid }
-        let end = r.head + n * r.info.channels
-        if channels == r.info.channels {
-            let _ = std.slice.copy_from(mut dst[written * channels..], r.pcm[r.head..end])
-        } else {
-            for i in 0..n {
-                let x = r.pcm[r.head + i] * 0.70710678f32
-                dst[2 * (written + i)] = x
-                dst[2 * (written + i) + 1] = x
+    blocks(mut r, fd, dst.len() / channels, cancelled) { samples =>
+        if split {
+            for x in samples {
+                let y = split_mono(x)
+                dst[written] = y
+                dst[written + 1] = y
+                written += 2
             }
+        } else {
+            written += std.slice.copy_from(mut dst[written..], samples)
         }
-        r.head = end
-        written += n
-    }
-    r.position += written
-    written
+    }?
+    written / channels
+}
+
+priv fn check_request(mut s: Stream, frames: u64, cancelled: () -> bool) fails { Error } {
+    if s.reader.stopped is .Some(e) { fail e }
+    if frames == 0 || frames > 65536 { fail .Limit }
+    if cancelled() { s.cancel(); fail .Cancelled }
 }
 
 /// Read 1..=65536 frames, short only at EOF. An out-of-range request
@@ -146,9 +164,7 @@ pub fn Stream.read(mut s: Stream, frames: u64) -> Vec<f32> needs { std.sys.Fs } 
 /// Cooperatively cancel before returning any samples or between blocks.
 /// A cancellation permanently stops this stream and discards partial PCM.
 pub fn Stream.read_until(mut s: Stream, frames: u64, cancelled: () -> bool) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
-    if s.reader.stopped is .Some(e) { fail e }
-    if frames == 0 || frames > 65536 { fail .Limit }
-    if cancelled() { s.cancel(); fail .Cancelled }
+    check_request(mut s, frames, cancelled)?
     render(mut s, frames, cancelled) catch { e => { s.reader.stopped = .Some(e); fail e } }
 }
 

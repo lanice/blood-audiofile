@@ -1,0 +1,76 @@
+namespace audiofile
+
+/// The number of output frames consumed and the smallest half-open
+/// range containing all matches, relative to the start of this request.
+/// No match gives .None. Only zero frames means EOF.
+@derive(Copy, Eq, Show)
+pub struct Scan {
+    pub frames: u64 = 0
+    pub span: Option<(u64, u64)> = .None
+}
+
+/// Like read, but find the first and last frames with a matching sample.
+/// The predicate must depend only on its argument. It may be called in
+/// either direction and need not be called for every sample.
+pub fn Stream.scan(mut s: Stream, frames: u64, matches: (f32) -> bool) -> Scan
+    needs { std.sys.Fs } fails { Error } {
+    s.scan_until(frames, matches, { => false })?
+}
+
+/// Decode and validate every block. Only render samples needed to find
+/// the span. Cancellation and failures have the same effects as read_until.
+pub fn Stream.scan_until(mut s: Stream, frames: u64, matches: (f32) -> bool, cancelled: () -> bool)
+    -> Scan needs { std.sys.Fs } fails { Error } {
+    check_request(mut s, frames, cancelled)?
+    scan_blocks(mut s, frames, matches, cancelled) catch { e => { s.reader.stopped = .Some(e); fail e } }
+}
+
+priv fn scan_blocks(mut s: Stream, frames: u64, matches: (f32) -> bool, cancelled: () -> bool)
+    -> Scan needs { std.sys.Fs } fails { Error } {
+    let result = Scan {}
+    if std.mem.take(mut s.converter) is .Some(c) {
+        defer s.converter = .Some(c)
+        filtered(mut c, mut s.reader, s.fd, frames, cancelled) { block, head, count =>
+            // Include the overlap in this check. Silence next to a
+            // transient can contain ringing on either side of it.
+            if block.window.all({ x => x == 0.0f32 }) {
+                let hit = matches(0.0f32)
+                result.include(count, { _ => hit })
+            } else {
+                result.include(count) { i =>
+                    let (left, right) = sample_stereo(block, head + i)
+                    matches(left) || matches(right)
+                }
+            }
+        }?
+    } else {
+        let channels = s.reader.info.channels
+        let split = channels == 1 && s.output is .Stereo48
+        blocks(mut s.reader, s.fd, frames, cancelled) { pcm =>
+            result.include(pcm.len() / channels) { i =>
+                if split { matches(split_mono(pcm[i])) }
+                else { matches(pcm[i * channels]) || (channels == 2 && matches(pcm[i * channels + 1])) }
+            }
+        }?
+    }
+    result
+}
+
+priv fn Scan.include(mut result: Scan, count: u64, hit: (u64) -> bool) {
+    let base = result.frames
+    result.frames += count
+    let first = if result.span is .Some((start, _)) { start } else {
+        let i = 0u64
+        while i < count && !hit(i) { i += 1 }
+        if i == count { return }
+        base + i
+    }
+    let end = count
+    while end > 0 {
+        if base + end - 1 == first || hit(end - 1) {
+            result.span = .Some((first, base + end))
+            return
+        }
+        end -= 1
+    }
+}

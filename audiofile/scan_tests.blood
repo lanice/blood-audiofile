@@ -1,0 +1,102 @@
+namespace audiofile
+
+priv fn compare_scan(path: str, output: Output, limit: f32)
+    needs { std.sys.Fs, std.test.Asserts } fails { Error } {
+    let s = open(path, output)?
+    defer s.close()
+    let playback = open(path, output)?
+    defer playback.close()
+    let channels = s.output_info().channels
+    for at in [0u64, 1773, 13] {
+        assert s.seek(at)? == playback.seek(at)?
+        for count in [1u64, 33, 1851, 48000, 7, 65536, 3501, 48000, 48000, 65536, 65536, 11] {
+            let part = s.scan(count, { x => x.abs() >= limit })?
+            let data = playback.read(count)?
+            let first: Option<u64> = .None
+            let end = 0u64
+            for i in 0..data.len() {
+                if data[i].abs() >= limit {
+                    if first is .None { first = .Some(i / channels) }
+                    end = i / channels + 1
+                }
+            }
+            assert part.frames == data.len() / channels
+            if first is .Some(i) { assert part.span == .Some((i, end)) }
+            else { assert part.span is .None }
+            assert s.position() == playback.position()
+            assert s.read(7)? == playback.read(7)?
+        }
+        assert s.scan(1, { _ => true })? == Scan {}
+    }
+}
+
+test "scan spans equal rendered samples through mono gain, filter ringing, silence and the final frame" {
+    provide { std.sys.MemFs } {
+        for channels in [1u64, 2] {
+            let pcm = Vec.filled(channels * 75041, 0u32)
+            // Isolated impulse in the last channel on a window boundary.
+            // The smaller impulses straddle the threshold after splitting mono.
+            for (i, x) in [(1764u64, 0.7f32), (8107, 0.0011), (51001, -0.0013), (75040, 0.002)] {
+                pcm[(i + 1) * channels - 1] = (x * 2147483648.0f32).to_i32().cast_unsigned()
+            }
+            for rate in [44100u32, 48000] {
+                std.sys.Fs.write("spikes", signed_wave(rate, channels.to_u16(), 32, pcm))?
+                for output in [Output.Native, .Stereo48] { compare_scan("spikes", output, 0.001f32)? }
+            }
+        }
+    }
+}
+
+test "scans can alternate with reads and seeks on real compressed streams" {
+    provide { std.sys.SystemFs } {
+        for path in ["vectors/t44100-1.mp3", "vectors/t44100-2.ogg", "vectors/t48000-1.opus"] {
+            compare_scan(path, .Stereo48, 0.19f32)?
+        }
+    }
+}
+
+test "scanning dense audio and digital silence examines only block edges" {
+    provide { std.sys.MemFs } {
+        for word in [0u32, 0x40000000] {
+            std.sys.Fs.write("signal", signed_wave(44100, 1, 16, Vec.filled(50000, word)))?
+            let s = open("signal", .Stereo48)?
+            defer s.close()
+            let calls = 0u64
+            let result = s.scan(48000, { x => calls += 1; x > 0.01f32 })?
+            assert calls < 100
+            assert result.frames == 48000
+            if word == 0 { assert result.span is .None }
+            else { assert result.span == .Some((0, 48000)) }
+            assert s.scan(64000, { _ => true })?.span == .Some((0, scaled(50000) - 48000))
+            assert s.scan(10, { _ => true })? == Scan {}
+        }
+    }
+}
+
+test "scan bounds, cancellation and midstream decoder errors follow read semantics" {
+    provide { std.sys.MemFs } {
+        let file = flac.encode(flac.Format { sample_rate: 44100, channels: 1, bits_per_sample: 16 }, Vec.filled(120000, 0x12u8))?
+        std.sys.Fs.write("clean", file)?
+        let i = file.len() / 2
+        file[i] ^= 32
+        std.sys.Fs.write("damaged", file)?
+        for output in [Output.Native, .Stereo48] {
+            let s = open("clean", output)?
+            defer s.close()
+            assert (try s.scan(0, { _ => true })) is .Err(.Limit)
+            assert (try s.scan(65537, { _ => true })) is .Err(.Limit)
+            assert s.position() == 0
+            let calls = 0u64
+            assert (try s.scan_until(60000, { _ => true }, { => calls += 1; calls > 4 })) is .Err(.Cancelled)
+            assert (try s.read(1)) is .Err(.Cancelled)
+            assert (try s.seek(0)) is .Err(.Cancelled)
+
+            let bad = open("damaged", output)?
+            defer bad.close()
+            assert bad.scan(100, { _ => true })?.frames == 100
+            assert (try bad.scan(65536, { _ => true })) is .Err(.Invalid)
+            assert (try bad.scan(1, { _ => true })) is .Err(.Invalid)
+            assert (try bad.read(1)) is .Err(.Invalid)
+        }
+    }
+}

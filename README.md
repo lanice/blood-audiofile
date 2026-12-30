@@ -24,7 +24,9 @@ prints metadata, the actual position after each seek, sample count, bytes
 fetched and elapsed microseconds. Omit `--stereo` for native output. The
 [probe](example/probe.blood) accepts `PATH native|stereo [DEST [OFFSET COUNT]]`.
 It measures a full decode or writes headerless little-endian float32 PCM
-to a **new** file. Offset and count are output frames.
+to a **new** file. Offset and count are output frames. Use `PATH scan`
+for a timed search for the first and last samples at or above −60 dBFS
+in 48 kHz stereo output.
 
 ## Install as a Git dependency
 
@@ -112,13 +114,26 @@ approved HTTPS URL and the resolved full commit in the same dependency.
   I/O, format or decode failure during read or seek is terminal and returns
   an error even if some samples had already been decoded for that request.
   Errors are `.Io`, `.Unsupported`, `.Invalid`, `.Limit` or `.Cancelled`.
+- `scan(n, matches)` consumes the same frames as `read(n)` and returns
+  `Scan { frames, span }` without allocating a PCM result. The span
+  `.Some((start, end))` runs from the first matching frame through the
+  last, with an **exclusive** end. Both offsets are relative to the
+  start of this request. Either channel can match. A nonempty block
+  with no matches has `.None` and still advances. Only zero frames
+  means EOF. Scans, reads and seeks share one cursor.
+- The predicate, for example `{ x => x.to_f64().abs() >= 0.001 }`, must
+  depend only on the sample value. The scan decodes all intervening
+  packets, checking errors as usual. It searches block edges in either
+  direction and skips unnecessary filter evaluations. Near-threshold
+  material with few matches may still require rendering every sample.
 - `seek(frame)` is absolute in output frames. It returns the actual position,
   clamping at the end even if metadata is approximate or absent. Reads after
   a successful seek start on that frame. For a time in seconds, supply
   `round(seconds * output_rate)` for nearest-frame playback. There is no
   fractional frame or implicit time conversion in the API.
-- `cancel()` stops future reads and seeks. `read_until(n, cancelled)` and
-  `seek_until(frame, cancelled)` accept a zero-argument predicate. A true
+- `cancel()` stops future reads, scans and seeks. `read_until(n, cancelled)`,
+  `scan_until(n, matches, cancelled)` and `seek_until(frame, cancelled)`
+  accept a zero-argument cancellation predicate. A true
   result at a checkpoint permanently cancels the stream. Checkpoints
   occur before work and between blocks or seek steps. Calls are synchronous.
   Run on a worker for interactive playback. Neither cancellation nor a

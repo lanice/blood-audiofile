@@ -73,7 +73,7 @@ priv fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0f32 } }
 
 /// Equivalent to two audio.MonoResampler filters. Use the same weights
 /// and f64 summation order, visiting both channels in one contiguous pass.
-priv fn Converter.sample(c: Converter, i: u64) -> (f32, f32) {
+priv fn sample_stereo(c: Converter, i: u64) -> (f32, f32) {
     let tick = i * 147
     let at = 2 * (tick / 160)
     let phase = (tick % 160) * TAPS
@@ -109,7 +109,7 @@ priv fn render(mut s: Stream, frames: u64, cancelled: () -> bool) -> Vec<f32> ne
         let result = Vec.with_capacity<f32>(frames * 2)
         filtered(mut c, mut s.reader, s.fd, frames, cancelled) { block, head, count =>
             for i in head..head + count {
-                let (left, right) = block.sample(i)
+                let (left, right) = sample_stereo(block, i)
                 result.push(left)
                 result.push(right)
             }
