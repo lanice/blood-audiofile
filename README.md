@@ -1,23 +1,29 @@
-# audiofile
+# blood-audiofile
 
 A pure Blood reader for seekable local WAV, FLAC, MP3, Ogg Vorbis and
 Ogg Opus. Open a regular file once, read interleaved floats in bounded
 chunks, and seek the same stream without a full-file decode. The reader
 does no playback, mixing, device selection, networking or process spawning.
 
-Package **0.1.0** targets Blood **0.0.26** on x86_64 Linux. The Nix
-flake pins the tested toolchain. This project is [MIT licensed](LICENSE).
+The `audiofile` package supports mono or stereo at 44.1 or 48 kHz. Read
+at the native rate or request 48 kHz stereo. See [format limits](#supported-input-and-seek-work)
+before choosing an input.
+
+[Version 0.1.0](CHANGELOG.md) targets **Blood 0.0.26** on **x86_64 Linux**.
+The [Nix flake](flake.nix) pins the tested toolchain. Other compiler versions
+and platforms are untested. [MIT license](LICENSE).
 
 ## Try it from this repository
 
+With Nix flakes enabled, run from the checkout root:
+
 ```sh
-nix flake check -L
 out=$(nix build --no-link --print-out-paths)
 "$out/bin/audiofile-inspect" vectors/t44100-2.mp3 --stereo 0 133333 300000
-nix develop -c scripts/consumer
+"$out/bin/audiofile-probe" vectors/t48000-2.opus scan
 ```
 
-The first command checks and tests the library, release-builds the separate
+The build checks and tests the library, release-builds the separate
 [example member](example/) and exercises both output modes. The inspector
 prints metadata, the actual position after each seek, sample count, bytes
 fetched and elapsed microseconds. Omit `--stereo` for native output. The
@@ -29,31 +35,37 @@ in 48 kHz stereo output.
 
 ## Install as a Git dependency
 
-Use the `audiofile` subdirectory of a Git commit. Until owner-approved
-publication, the following installs from an accessible local Git repository.
-Run in a new consumer directory, with Blood 0.0.26 on PATH.
+Once the `v0.1.0` tag is available on GitHub, save this as `package.blood`
+in a new directory outside the checkout. The Git repository is a workspace:
+`path: "audiofile"` selects the library, not the example programs.
 
-```sh
-library=/absolute/path/to/blood-audiofile
-revision=$(git -C "$library" rev-parse --verify HEAD)
-cat > package.blood <<END
+```blood
 Package {
     name: "player"
     toolchain: "0.0.26"
     deps: [
         Dep {
             name: "audiofile"
-            source: .Git { url: "file://$library", rev: "$revision", path: "audiofile" }
+            source: .Git {
+                url: "https://github.com/lanice/blood-audiofile.git"
+                tag: "v0.1.0"
+                path: "audiofile"
+            }
             caps: [.Fs]
         }
     ]
 }
-END
 ```
 
-Save this example as `main.blood`. The caller provides `std.sys.Fs`.
-The Env and Stdio needs are only for this command line. The dependency
-requires no native grants, callbacks, process access or network capability.
+To pin a specific commit instead, replace `tag` with `rev` and use the full
+40-character commit SHA as its value. For a local checkout, also change
+`url` to `file:///absolute/path/to/blood-audiofile` and use the result of
+`git rev-parse HEAD` from that checkout.
+
+Save this as `main.blood`. It seeks to one second in the output, then reads
+up to 20 ms. The caller supplies `std.sys.Fs`; `.Env` and `.Stdio` are for
+this command line only. The library needs no FFI grants, callbacks, process
+access or network capability.
 
 ```blood
 namespace player
@@ -69,23 +81,29 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let pcm = stream.read(960)?
         std.sys.Stdio.eprintln("At $at, read ${pcm.len() / 2} stereo frames")
         0u8
-    } catch { e => { std.sys.Stdio.eprintln("$e"); 1u8 } }
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("$e")
+            1u8
+        }
+    }
 }
 ```
+
+With Git, Blood 0.0.26 and Clang on `PATH`, run the following, substituting
+a supported local file for `song.mp3`:
 
 ```sh
 blood pkg lock
 blood pkg fetch
 BLOOD_OFFLINE=1 blood check
 BLOOD_OFFLINE=1 blood build player.main --release -o player
-./player "$library/vectors/t44100-2.mp3"
+./player song.mp3
 ```
 
-Commit your `package.lock`. The [clean consumer check](scripts/consumer)
-builds a new package in a temporary directory with an empty package
-cache. It verifies the library commit and all three transitive content
-hashes, then checks, builds and runs offline. After publication use the
-approved HTTPS URL and the resolved full commit in the same dependency.
+Commit the resulting `package.lock`. It pins the resolved Git revisions and
+content hashes. The consumer resolves its own dependencies: `audio` and
+`flac` follow the Blood toolchain version, so keep the `toolchain` pin.
 
 ## Stream contract
 
@@ -106,14 +124,15 @@ approved HTTPS URL and the resolved full commit in the same dependency.
   `Vec<f32>`. A frame is one mono sample or a left/right pair. Divide
   `pcm.len()` by the output channel count for the number of frames. All
   samples are finite. The nominal scale is ±1, with possible headroom.
-  Nonfinite float WAV values become zero. Layer III output is capped at ±4.
+  Nonfinite float WAV values become zero. Layer III samples are capped at
+  ±4 before output conversion.
 - A successful read fills the request or returns the remaining complete
   frames. An empty vector means EOF, including subsequent reads until seek.
   Invalid request sizes fail with `.Limit` without consuming samples. An
-  I/O, format or decode failure during read or seek is terminal and returns
+  I/O, format or decode failure during read, scan or seek is terminal and returns
   an error even if some samples had already been decoded for that request.
   Errors are `.Io`, `.Unsupported`, `.Invalid`, `.Limit` or `.Cancelled`.
-- `scan(n, matches)` consumes the same frames as `read(n)` and returns
+- `scan(n, matches)` takes the same 1–65,536 frame range as `read(n)` and returns
   `Scan { frames, span }` without allocating a PCM result. The span
   `.Some((start, end))` runs from the first matching frame through the
   last, with an **exclusive** end. Both offsets are relative to the
@@ -170,7 +189,7 @@ layouts are exposed.
 | Native FLAC | 16/24 bits. STREAMINFO sample count is exact when nonzero, otherwise unknown. Frames up to 512 KiB. | Bisect byte offsets, find a sync word, validate the header CRC and decode a complete CRC-checked frame. Use its frame or sample number. |
 | MP3 | MPEG-1 Layer III, constant and variable bitrate. Leading ID3v2 and trailing ID3v1. Xing/Info frame counts give exact length. Recognized LAME, Lavc and Lavf fields compensate encoder padding and 529 synthesis samples. Otherwise the packet samples remain intact. Without counts, duration is estimated from the first bitrate. | Lazily walk headers from the nearest sparse checkpoint. Preroll up to 14 packets to rebuild the bit reservoir, overlap and synthesis state. |
 | Ogg Vorbis | Single logical stream, separate header and audio pages. Exact granule length, first-page offset and final-packet trim. | Bisect CRC-checked pages, recover any continued packet, prime the preceding block for overlap, then decode to the target. |
-| Ogg Opus | Mapping family 0. Header pre-skip and gain, granule origin and final-packet trim. Exact decoded length. | Page search with at least 500 ms of history when available. Speech prediction can differ slightly from continuous decode after a restart. See [measurements](BENCHMARKS.md). |
+| Ogg Opus | Single logical stream, separate header and audio pages, mapping family 0. Header pre-skip and gain, granule origin and final-packet trim. Exact decoded length. | Page search with at least 500 ms of history when available. Speech prediction can differ slightly from continuous decode after a restart. See [measurements](BENCHMARKS.md). |
 
 Read windows normally fetch 64 KiB. RIFF and FLAC metadata traversals
 are bounded by 16 MiB and 1,024 entries. RIFF fmt is at most 4 KiB.
@@ -229,28 +248,39 @@ use the cache offline. The only library grant is filesystem access.
   RFC 6716 terms, and the [Apache text](notices/korotkoff/licenses/Apache-2.0.txt).
   Some upstream notices concern formats this library does not expose.
 
+## Release checks
+
+Run from a clean checkout of the candidate commit. Initial Nix inputs and
+package fetches require network access or local caches and Git mirrors.
+The development shell uses your Blood package cache, separate from the
+flake build's fixed-output cache.
+
 ```sh
+nix flake check -L
+nix develop -c blood pkg fetch
+nix develop -c scripts/consumer
+```
+
+The [consumer check](scripts/consumer) loads `HEAD` via local Git into a
+new project with an empty package cache. Its lock and fetch steps require
+access to the upstream Git repositories even if your usual cache is full.
+It checks the library revision and all three transitive content hashes,
+then checks, release-builds and runs the inspector and probe offline.
+
+With the dependencies cached, run the full offline suite:
+
+```sh
+export BLOOD_OFFLINE=1
 nix develop -c blood check
 nix develop -c blood lint
 nix develop -c blood test
+nix develop -c blood test --release
 nix develop -c blood test --release --asan
 nix develop -c blood test --release --ubsan
 nix develop -c blood test --release --guard
 nix develop -c python3 scripts/measure.py --verify
 ```
 
-See the [fixture origins](vectors/README.md), [measurements and
-tolerances](BENCHMARKS.md) and [handoff](RESUME.md). Standard checks use
-only synthetic fixtures and offline test vectors.
-
-## Owner-only release steps
-
-1. Review third-party notices and vector provenance.
-2. Review the API, limitations and measurements. Verify the manifest
-   version, clean Git status, lock file and Nix hashes. Run the commands
-   above, `nix flake check -L` and `nix develop -c scripts/consumer` on
-   the exact candidate. Recheck the packaged SirenSynth snapshot.
-3. Only with owner approval, select the public repository and publish
-   the reviewed commit. Verify a clean external HTTPS consumer, confirm
-   the intended commit for `v0.1.0`, then handle tagging and release.
-   Change downstream pins only after those checks.
+Tests use only synthetic fixtures. Verification compares seek results and
+scan boundaries with linear PCM in a private temporary directory. Allow
+about 550 MB of scratch space. See [measurements and tolerances](BENCHMARKS.md).

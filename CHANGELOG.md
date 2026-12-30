@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.1.0
+
+Initial release of `audiofile`, a pure Blood library for reading and
+seeking in local audio files without decoding the entire file first.
+
+- Read WAV, native FLAC, MPEG-1 Layer III (MP3), Ogg Vorbis and Ogg Opus.
+- Get source and output metadata, including exact, estimated or unknown
+  durations. Read interleaved `f32` samples at the native rate or convert
+  to 48 kHz stereo.
+- Seek by output frame, scan for the first and last matching frames in a
+  block, and cancel reads, scans and seeks cooperatively.
+- Try the `audiofile-inspect` and `audiofile-probe` examples with the
+  included synthetic test vectors.
+
+**Compatibility:** Blood 0.0.26 on x86_64 Linux, with only the `.Fs`
+capability granted to `audiofile`. Use the `audiofile` Git subdirectory
+at `v0.1.0`. The project is MIT licensed; dependencies retain their own
+licenses.
+
+**Limits:** Regular files up to 1 TiB, mono or stereo at 44.1 or 48 kHz
+(Opus decodes at 48 kHz), and 1–65,536 output frames per read or scan.
+The first long MP3 seek may walk most of the file. Predictive Opus samples
+after a seek can differ from continuous decoding. Calls are synchronous;
+cancellation cannot interrupt blocking I/O. There is no playback backend.
