@@ -5,9 +5,8 @@ Ogg Opus. Open a regular file once, read interleaved floats in bounded
 chunks, and seek the same stream without a full-file decode. The reader
 does no playback, mixing, device selection, networking or process spawning.
 
-The package version is **0.1.0**, prepared for owner review. There is no
-published release or project license yet. The tested platform is x86_64
-Linux with Blood 0.0.26 and the pinned Nix environment.
+Package **0.1.0** targets Blood **0.0.26** on x86_64 Linux. The Nix
+flake pins the tested toolchain. This project is [MIT licensed](LICENSE).
 
 ## Try it from this repository
 
@@ -196,7 +195,15 @@ packets in a stream with no declared count can be indistinguishable from
 valid audio. Seek validates the frames it needs and can bypass damage
 elsewhere. FLAC frame CRCs are checked without a full-stream MD5 pass.
 
-## Dependencies and verification
+## License and dependencies
+
+The [MIT license](LICENSE) covers this project's code, examples and
+[synthetic test vectors](vectors/README.md). A copy is included in the
+[Git package](audiofile/LICENSE). Dependencies retain their own terms.
+When redistributing binaries, include the project license and applicable
+upstream notices. The Nix examples install `LICENSE` and the complete
+[notices](notices/) under `share/doc/audiofile/`. If you fetch only the
+`audiofile` package, get the notices from the same repository revision.
 
 [The manifest](audiofile/package.blood) and [lock](package.lock) pin the
 tested graph. The Nix flake pins the compiler archive, nixpkgs and a
@@ -205,7 +212,9 @@ use the cache offline. The only library grant is filesystem access.
 
 - [Blood 0.0.26](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d)
   supplies the unmodified `flac.Decoder` framed API and
-  `audio.PolyphaseResampler` under the [upstream MIT license](notices/LICENSE.blood).
+  `audio.PolyphaseResampler` under the [upstream MIT license](notices/blood/LICENSE).
+  See also Blood's [third-party notices](notices/blood/THIRD-PARTY-NOTICES.md),
+  including standard-library math credits, and [Unicode license](notices/blood/UNICODE-LICENSE.txt).
   The window and stereo evaluator in [convert.blood](audiofile/convert.blood)
   specialize the pinned filter layout for 44.1 to 48 kHz. Tests check
   bit-for-bit agreement with two upstream `audio.MonoResampler` instances.
@@ -236,9 +245,7 @@ only synthetic fixtures and offline test vectors.
 
 ## Owner-only release steps
 
-1. Select the project's license, review third-party notices and vector
-   provenance, and decide on distribution. No license for this project's
-   own code is implied by the upstream notices.
+1. Review third-party notices and vector provenance.
 2. Review the API, limitations and measurements. Verify the manifest
    version, clean Git status, lock file and Nix hashes. Run the commands
    above, `nix flake check -L` and `nix develop -c scripts/consumer` on

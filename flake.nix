@@ -104,8 +104,9 @@
         installPhase = ''
           install -Dm755 inspect $out/bin/audiofile-inspect
           install -Dm755 probe $out/bin/audiofile-probe
+          cmp LICENSE audiofile/LICENSE
           mkdir -p $out/share/doc/audiofile
-          cp -r notices $out/share/doc/audiofile/
+          cp -r LICENSE notices $out/share/doc/audiofile/
         '';
       };
     in

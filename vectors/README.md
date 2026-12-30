@@ -1,8 +1,12 @@
 # Synthetic vectors
 
-Created locally with the development reference build (FFmpeg 9.0.1, libmp3lame
-quality 3). No input recordings. Each contains 6.123 seconds of a synthetic
-chirp, at the rate and channel count given by its name. The input was
+All 15 files are original, locally generated test signals under the
+[project's MIT license](../LICENSE). They contain no input recordings.
+The encoders and reference decoders are not distributed with the vectors.
+
+The twelve `t{44100,48000}-{1,2}.{mp3,ogg,opus}` files were made with
+FFmpeg 9.0.1 (libmp3lame quality 3 for MP3). Each uses 6.123 seconds of a
+synthetic chirp at the input rate and channel count in its name. The input was
 rounded to 24-bit PCM. At time t in seconds the left or only signal is
 0.31 sin(2π(401t + 13t²)) + 0.07 sin(2π7901t). The right channel is
 0.2 cos(2π(907t + 17t²)). No encoder is needed for verification.
