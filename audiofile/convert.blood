@@ -20,82 +20,115 @@ pub fn Stream.output_info(s: Stream) -> Info {
     Info { channels: 2, rate: 48000, duration, ..info }
 }
 
+// Twelve complete phase periods produce 1920 output frames. Each
+// period starts on an input frame, so there is no fractional drift.
+priv const BLOCK: u64 = 147 * 12
+priv const AHEAD: u64 = 32
+priv const HISTORY: u64 = AHEAD - 1
+priv const TAPS: u64 = 2 * AHEAD
+priv const WINDOW_END: u64 = HISTORY + BLOCK + AHEAD
+
 priv struct Converter {
-    left: audio.MonoResampler
-    right: audio.MonoResampler
-    queue: Vec<f32> = []
+    bank: audio.PolyphaseResampler
+    window: Vec<f32>
     head: u64 = 0
+    frames: u64 = 0
+    done: bool = false
     position: u64 = 0
 }
 
-priv fn new_converter() -> Converter {
-    Converter { left: audio.MonoResampler.new(44100, 48000), right: audio.MonoResampler.new(44100, 48000) }
+priv fn new_converter() -> Converter fails { Error } {
+    let bank = audio.PolyphaseResampler.new(44100, 48000)
+    if bank.radius != AHEAD || bank.phases != 160 || bank.weights.len() < 160 * TAPS { fail .Invalid }
+    Converter { bank, window: Vec.filled(2 * (WINDOW_END + AHEAD), 0.0f32) }
 }
 
-priv fn stereo(move pcm: Vec<f32>, channels: u64) -> Vec<f32> {
-    if channels == 2 { return pcm }
-    let result = Vec.with_capacity<f32>(pcm.len() * 2)
-    for x in pcm {
-        let y = x * 0.70710678f32
-        result.push(y)
-        result.push(y)
+/// Preserve the overlap, including both the history and the lookahead.
+/// A short final block includes all remaining centres, even those in
+/// the lookahead, followed by enough zeroes for their last taps.
+priv fn advance(mut c: Converter, mut r: Reader, fd: std.os.Fd, cancelled: () -> bool)
+    -> bool needs { std.sys.Fs } fails { Error } {
+    if c.done { return false }
+    let start = HISTORY
+    if c.frames > 0 {
+        start += AHEAD
+        c.window.copy_within(0, 2 * BLOCK, 2 * start)
+    } else {
+        std.slice.fill(mut c.window[..2 * HISTORY], 0.0f32)
     }
-    result
+    let n = pull(mut r, fd, mut c.window[2 * start..2 * WINDOW_END], 2, cancelled)?
+    let end = start + n
+    c.head = 0
+    if end == WINDOW_END {
+        c.frames = scaled(BLOCK)
+    } else {
+        c.done = true
+        c.frames = scaled(end - HISTORY)
+        std.slice.fill(mut c.window[2 * end..2 * (end + AHEAD)], 0.0f32)
+    }
+    c.frames > 0
 }
 
-priv fn filtered(mut c: Converter, mut r: Reader, fd: std.os.Fd, frames: u64, cancelled: () -> bool) -> Vec<f32>
+priv fn finite(x: f32) -> f32 { if x.is_finite() { x } else { 0.0f32 } }
+
+/// Equivalent to two audio.MonoResampler filters. Use the same weights
+/// and f64 summation order, visiting both channels in one contiguous pass.
+priv fn Converter.sample(c: Converter, i: u64) -> (f32, f32) {
+    let tick = i * 147
+    let at = 2 * (tick / 160)
+    let phase = (tick % 160) * TAPS
+    let taps = c.bank.weights[phase..phase + TAPS]
+    let input = c.window[at..at + 2 * TAPS]
+    let left = 0.0
+    let right = 0.0
+    for j in 0..TAPS {
+        let w = taps[j].to_f64()
+        left += w * input[2 * j].to_f64()
+        right += w * input[2 * j + 1].to_f64()
+    }
+    (finite(left.to_f32()), finite(right.to_f32()))
+}
+
+priv fn filtered(mut c: Converter, mut r: Reader, fd: std.os.Fd, frames: u64,
+    cancelled: () -> bool, visit: (Converter, u64, u64) -> ())
     needs { std.sys.Fs } fails { Error } {
-    let result = Vec.with_capacity<f32>(frames * 2)
-    while result.len() < frames * 2 {
-        if c.head == c.queue.len() {
-            c.queue.clear()
-            c.head = 0
-            let data = stereo(move pull(mut r, fd, 2048, cancelled)?, r.info.channels)
-            // 2048 input frames yield at most 2230 outputs. Flush is
-            // separate and yields at most 36 more.
-            let a = Vec.filled(2304, 0.0f32)
-            let b = Vec.filled(2304, 0.0f32)
-            let n = if data.is_empty() {
-                let count = c.left.flush(mut a)
-                if count != c.right.flush(mut b) { fail .Invalid }
-                count
-            } else {
-                let l = [data[i * 2] for i in 0..data.len() / 2]
-                let h = [data[i * 2 + 1] for i in 0..data.len() / 2]
-                let counts = c.left.process(l, mut a)
-                if counts.consumed != l.len() || counts != c.right.process(h, mut b) { fail .Invalid }
-                counts.written
-            }
-            if n == 0 {
-                if data.is_empty() { break }
-                continue
-            }
-            for i in 0..n { c.queue.push(a[i]); c.queue.push(b[i]) }
-        }
-        let take = std.num.min(frames * 2 - result.len(), c.queue.len() - c.head)
-        for x in c.queue[c.head..c.head + take] { result.push(x) }
-        c.head += take
+    let left = frames
+    while left > 0 {
+        if c.head == c.frames && !advance(mut c, mut r, fd, cancelled)? { break }
+        let n = std.num.min(left, c.frames - c.head)
+        visit(c, c.head, n)
+        c.head += n
+        c.position += n
+        left -= n
     }
-    c.position += result.len() / 2
-    result
 }
 
 priv fn render(mut s: Stream, frames: u64, cancelled: () -> bool) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
     if std.mem.take(mut s.converter) is .Some(c) {
         defer s.converter = .Some(c)
-        return filtered(mut c, mut s.reader, s.fd, frames, cancelled)?
+        let result = Vec.with_capacity<f32>(frames * 2)
+        filtered(mut c, mut s.reader, s.fd, frames, cancelled) { block, head, count =>
+            for i in head..head + count {
+                let (left, right) = block.sample(i)
+                result.push(left)
+                result.push(right)
+            }
+        }?
+        return result
     }
-    let data = pull(mut s.reader, s.fd, frames, cancelled)?
-    if s.output is .Native { data } else { stereo(move data, s.reader.info.channels) }
+    let channels = s.output_info().channels
+    let result = Vec.filled(frames * channels, 0.0f32)
+    let n = pull(mut s.reader, s.fd, mut result, channels, cancelled)?
+    result.truncate(n * channels)
+    result
 }
 
 priv fn reposition(mut s: Stream, frame: u64, cancelled: () -> bool) needs { std.sys.Fs } fails { Error } {
     let .Some(c) = std.mem.take(mut s.converter) else { return jump(mut s.reader, s.fd, frame, cancelled)? }
     defer s.converter = .Some(c)
-    c.queue.clear()
     c.head = 0
-    c.left.reset()
-    c.right.reset()
+    c.frames = 0
+    c.done = false
     // Reset on a phase boundary at least one filter radius before the
     // target. This reconstructs the history even for backward seeks.
     let target = if s.reader.info.duration is .Exact(n) { std.num.min(frame, scaled(n)) } else { frame }
@@ -103,6 +136,6 @@ priv fn reposition(mut s: Stream, frame: u64, cancelled: () -> bool) needs { std
     jump(mut s.reader, s.fd, base, cancelled)?
     c.position = scaled(s.reader.position)
     if s.reader.position == base && c.position < target {
-        let _ = filtered(mut c, mut s.reader, s.fd, target - c.position, cancelled)?
+        filtered(mut c, mut s.reader, s.fd, target - c.position, cancelled, { _, _, _ => () })?
     }
 }

@@ -1,0 +1,47 @@
+namespace audiofile
+
+/// Use the first-party streaming filter as a sample-exact reference,
+/// including gain before filtering and the final zero-extended tail.
+priv fn reference_channel(pcm: [f32], channels: u64, ch: u64) -> Vec<f32>
+    needs { std.test.Asserts } {
+    let input = [pcm[i * channels + ch % channels] * (if channels == 1 { 0.70710678f32 } else { 1.0f32 }) for i in 0..pcm.len() / channels]
+    let output = Vec.filled(scaled(input.len()) + 1, 0.0f32)
+    let filter = audio.MonoResampler.new(44100, 48000)
+    let counts = filter.process(input, mut output)
+    assert counts.consumed == input.len()
+    let tail = filter.flush(mut output[counts.written..])
+    assert counts.written + tail == scaled(input.len())
+    output.truncate(counts.written + tail)
+    output
+}
+
+test "stereo rendering equals two streaming sinc filters through history and every tail shape" {
+    provide { std.sys.MemFs } {
+        for channels in [1u64, 2] {
+            for n in [1u64, 31, 32, 33, 1763, 1764, 1765, 1795, 1796, 1797, 3529, 8881] {
+                let words = [i.to_u32().wrapping_mul(2654435761u32) for i in 0..n * channels]
+                std.sys.Fs.write("stereo", signed_wave(44100, channels.to_u16(), 32, words))?
+                let original = open("stereo")?
+                defer original.close()
+                let pcm = original.read(n)?
+                let left = reference_channel(pcm, channels, 0)
+                let right = reference_channel(pcm, channels, 1)
+                let s = open("stereo", .Stereo48)?
+                defer s.close()
+                for want in [1u64, 32, 1886, 3, 13, 1906, 12000] {
+                    let at = s.position()
+                    let part = s.read(want)?
+                    assert part.len() == 2 * std.num.min(want, left.len() - at)
+                    for i in 0..part.len() / 2 {
+                        assert part[2 * i].to_bits() == left[at + i].to_bits()
+                        assert part[2 * i + 1].to_bits() == right[at + i].to_bits()
+                    }
+                }
+                assert s.position() == left.len()
+                assert s.read(1)?.is_empty()
+                assert s.seek(0)? == 0
+                assert s.read(1)? == [left[0], right[0]]
+            }
+        }
+    }
+}

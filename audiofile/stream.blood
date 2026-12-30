@@ -77,7 +77,7 @@ pub fn open(path: str, output: Output = .Native) -> Stream needs { std.sys.Fs } 
         else { fail .Unsupported }
     if reader.info.channels < 1 || reader.info.channels > 2 ||
         (reader.info.rate != 44100 && reader.info.rate != 48000) { fail .Unsupported }
-    let converter: Option<Converter> = if output is .Stereo48 && reader.info.rate != 48000 { .Some(new_converter()) } else { .None }
+    let converter: Option<Converter> = if output is .Stereo48 && reader.info.rate != 48000 { .Some(new_converter()?) } else { .None }
     Stream { fd, reader, output, converter }
 }
 
@@ -109,19 +109,32 @@ priv fn refill(mut r: Reader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails 
     next_flac(mut d, mut r.input, fd, mut r.pcm)?
 }
 
-priv fn pull(mut r: Reader, fd: std.os.Fd, frames: u64, cancelled: () -> bool) -> Vec<f32> needs { std.sys.Fs } fails { Error } {
-    let n = frames * r.info.channels
-    let result = Vec.with_capacity<f32>(n)
-    while result.len() < n {
+/// Fill a native or stereo window. The caller owns the buffer, including
+/// any unwritten portion after a short final read.
+priv fn pull(mut r: Reader, fd: std.os.Fd, mut dst: [f32], channels: u64, cancelled: () -> bool) -> u64
+    needs { std.sys.Fs } fails { Error } {
+    let frames = dst.len() / channels
+    let written = 0u64
+    while written < frames {
         if cancelled() { fail .Cancelled }
         if r.head == r.pcm.len() && !refill(mut r, fd)? { break }
-        let take = std.num.min(n - result.len(), r.pcm.len() - r.head)
-        if take == 0 { fail .Invalid }
-        for x in r.pcm[r.head..r.head + take] { result.push(x) }
-        r.head += take
+        let n = std.num.min(frames - written, (r.pcm.len() - r.head) / r.info.channels)
+        if n == 0 { fail .Invalid }
+        let end = r.head + n * r.info.channels
+        if channels == r.info.channels {
+            let _ = std.slice.copy_from(mut dst[written * channels..], r.pcm[r.head..end])
+        } else {
+            for i in 0..n {
+                let x = r.pcm[r.head + i] * 0.70710678f32
+                dst[2 * (written + i)] = x
+                dst[2 * (written + i) + 1] = x
+            }
+        }
+        r.head = end
+        written += n
     }
-    r.position += result.len() / r.info.channels
-    result
+    r.position += written
+    written
 }
 
 /// Read 1..=65536 frames, short only at EOF. An out-of-range request

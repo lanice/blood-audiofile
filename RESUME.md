@@ -32,7 +32,13 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
   shifted Ogg granules. All 25 tests passed uncached in all five modes,
   with clean check, lint and release builds. Independent PCM, 360 jumps
   and all 110 measured seeks passed again. See BENCHMARKS.md for results
-  under concurrent load. This final handoff changes documentation only.
+  under concurrent load.
+- Analysis follow-up after 72bb029. A sampled release profile attributed
+  90.5% of 44.1 kHz WAV time to MonoResampler.emit_next. A contiguous
+  stereo window cut full conversion from ~3.8 s to 1.1 s for 613 s WAV.
+  The same 20 files decoded bit-identically. Check, lint and 26 tests
+  passed in development, release and ASan. Next add bounded matching
+  scans, integrate the analysis worker and compare installed packages.
 
 No implementation blocker. Kernel I/O can delay cancellation and joins.
 For each new revision run the README checks and scripts/consumer before

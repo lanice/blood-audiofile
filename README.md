@@ -133,12 +133,15 @@ approved HTTPS URL and the resolved full commit in the same dependency.
 
 Native output retains source order, count and rate after codec delay and
 padding adjustments. Stereo output splits mono at 1/√2 per channel. For
-44.1 kHz the first-party streaming Blackman-windowed sinc filters keep
-channel history and exact fractional phase between calls. The output
-length is `ceil(source_frames × 160 / 147)`. Flush uses zero extension.
-A seek resets both filters one 147-input-frame cycle before the
-containing phase boundary, clamped at the start. The reader reconstructs
-history and discards output up to the requested coordinate.
+44.1 kHz, a sliding stereo window uses the first-party polyphase
+Blackman-windowed sinc filter bank. It retains 31 frames of history and
+32 of lookahead. The 1,764-frame input step is exactly 1,920 output
+frames, with fractional phase preserved across arbitrary reads.
+The output length is `ceil(source_frames × 160 / 147)`. The filter
+uses zero extension at both ends. A seek resets the window one
+147-input-frame cycle before the containing phase boundary, clamped
+at the start. The reader reconstructs history and skips output up to
+the requested coordinate.
 
 ## Supported input and seek work
 
@@ -187,7 +190,10 @@ use the cache offline. The only library grant is filesystem access.
 
 - [Blood 0.0.26](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d)
   supplies the unmodified `flac.Decoder` framed API and
-  `audio.MonoResampler` under the [upstream MIT license](notices/LICENSE.blood).
+  `audio.PolyphaseResampler` under the [upstream MIT license](notices/LICENSE.blood).
+  The window and stereo evaluator in [convert.blood](audiofile/convert.blood)
+  specialize the pinned filter layout for 44.1 to 48 kHz. Tests check
+  bit-for-bit agreement with two upstream `audio.MonoResampler` instances.
 - [Korotkoff v0.4.0](https://github.com/sithtoast/korotkoff/tree/74a31bdc8fef8cc3ad9e19e5a5a8922b964d40f8)
   supplies unmodified Layer III, Vorbis and Opus packet decoders.
   Whole-file open and packet indexes are avoided. The reader uses
