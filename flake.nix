@@ -8,19 +8,19 @@
     let
       # Keep it the same as `toolchain` in workspace.blood. The hashes are those in the release's
       # SHA256SUMS.txt, as `nix hash convert --hash-algo sha256 --to sri` gives them.
-      bloodVersion = "0.0.26";
+      bloodVersion = "0.0.27";
       bloodArchives = {
         x86_64-linux = {
           name = "linux-x86_64";
-          hash = "sha256-SNhVlUCDERKuNdVpnbmQ7sUXZWbu6OOsKVBf005iweY=";
+          hash = "sha256-z47YQkt6a/KEJcNGS6n01MAFvQo8QkoU32Euzg4oh4o=";
         };
         aarch64-linux = {
           name = "linux-arm64";
-          hash = "sha256-Xft1E8lRuAaqMsr2wr/t79B+UJVxY0Yk9fJwYq0hmHA=";
+          hash = "sha256-rUvL5P4S5lygRrDSDz7g2mBxxxScmkZs8WJtqRM5cag=";
         };
         aarch64-darwin = {
           name = "macos-arm64";
-          hash = "sha256-0FepiXMal11o2jIqXO5Ua3Lf9aBVOumn3wvzzb4r8Cg=";
+          hash = "sha256-zJXe4/ijHpNv51FKmSeNawSYy7cgeaEXs3ywhRXhzio=";
         };
       };
       # The released compiler, with the standard library beside it, where it looks for it.
@@ -67,7 +67,7 @@
         ];
         dontFixup = true;
         outputHashMode = "recursive";
-        outputHash = "sha256-5ynFHkS7/Hjl3yzVHVYFOW5zlTPXpOjJ0fDwNVyc+gI=";
+        outputHash = "sha256-sf7AgEBPHGHk2ebzbyRKO2HMU5yNJV+NUT1qFpvlUW0=";
         buildPhase = ''
           export HOME=$TMPDIR BLOOD_PKG_CACHE=$TMPDIR/packages BLOOD_TOOLCHAIN=local
           blood pkg fetch

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+Build and test with Blood 0.0.27, including its `audio` and `flac` packages
+and updated third-party notices. No decoder or API changes.
+
 ## 0.1.1
 
 The `audiofile` Git package now includes the upstream notices alongside its

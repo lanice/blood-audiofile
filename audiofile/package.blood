@@ -1,6 +1,6 @@
 Package {
     name: "audiofile"
-    version: "0.1.1"
+    version: "0.1.2"
     caps: [.Fs]
     deps: [
         Dep { name: "korotkoff", source: .Git { url: "https://github.com/sithtoast/korotkoff.git", rev: "74a31bdc8fef8cc3ad9e19e5a5a8922b964d40f8" }, caps: [] }
