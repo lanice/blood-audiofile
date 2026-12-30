@@ -37,8 +37,13 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
   90.5% of 44.1 kHz WAV time to MonoResampler.emit_next. A contiguous
   stereo window cut full conversion from ~3.8 s to 1.1 s for 613 s WAV.
   The same 20 files decoded bit-identically. Check, lint and 26 tests
-  passed in development, release and ASan. Next add bounded matching
-  scans, integrate the analysis worker and compare installed packages.
+  passed in development, release and ASan.
+- 74f38f3 adds output-frame scans that decode every block and evaluate
+  only the samples needed for the outer matching span. e950154 adds
+  the release probe and verification. All 30 tests passed uncached in
+  five modes. Independent PCM, 360 jumps, 110 converted seeks and scan
+  spans passed. See BENCHMARKS.md for timings. Next verify the Git
+  consumer and Nix, refresh SirenSynth and compare installed scans.
 
 No implementation blocker. Kernel I/O can delay cancellation and joins.
 For each new revision run the README checks and scripts/consumer before

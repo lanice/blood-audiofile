@@ -1,8 +1,8 @@
 # Streaming measurements
 
 These are local observations on an Intel Core i7-12700H, NixOS x86_64,
-Blood 0.0.26 release builds at 72a4576. Files were on a warm local
-filesystem while a separate private voice soak was running. Startup
+Blood 0.0.26 release builds at e950154. Files were on a warm local
+filesystem. Startup
 excludes process launch and includes opening the source, initializing the
 decoder and converter, and the first read. A drive that
 needs to wake or a remote mount may take much longer.
@@ -50,19 +50,19 @@ columns below are for long inputs. The last column compares both sizes.
 
 | Source | Long file bytes | First audio ms | Worst 960-frame read ms | Real time × | Worst seek + read ms | Short / long RSS KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WAV | 162,201,644 | 1.246 | 1.959 | 169.7 | 0.475 | 2536 / 2536 |
-| FLAC | 46,580,666 | 1.258 | 1.184 | 158.3 | 1.460 | 2696 / 2696 |
-| MP3 VBR | 5,394,652 | 1.292 | 0.813 | 158.0 | 0.974 | 2408 / 2536 |
-| Ogg Vorbis | 2,771,145 | 3.250 | 2.297 | 139.9 | 1.515 | 3016 / 3016 |
-| Ogg Opus | 17,145,437 | 0.697 | 0.484 | 195.1 | 7.572 | 2696 / 2696 |
+| WAV | 162,201,644 | 0.450 | 0.464 | 536.0 | 0.073 | 2536 / 2536 |
+| FLAC | 46,580,666 | 0.563 | 0.528 | 435.9 | 0.774 | 2536 / 2536 |
+| MP3 VBR | 5,394,652 | 0.589 | 0.517 | 421.3 | 0.650 | 2376 / 2536 |
+| Ogg Vorbis | 2,771,145 | 2.306 | 0.511 | 357.8 | 2.049 | 3016 / 3016 |
+| Ogg Opus | 17,145,437 | 0.653 | 0.528 | 216.0 | 6.812 | 2696 / 2696 |
 
 | Midpoint + first 960 frames | First jump fetched bytes | Repeat fetched bytes | First / repeat ms |
 | --- | ---: | ---: | ---: |
-| WAV | 65,536 | 65,536 | 0.475 / 0.278 |
-| FLAC | 720,896 | 720,896 | 1.460 / 1.397 |
-| MP3 VBR | 2,686,976 | 65,536 | 0.974 / 0.421 |
-| Ogg Vorbis | 783,684 | 783,684 | 1.258 / 1.084 |
-| Ogg Opus | 914,298 | 914,298 | 5.911 / 3.613 |
+| WAV | 65,536 | 65,536 | 0.073 / 0.048 |
+| FLAC | 720,896 | 720,896 | 0.774 / 0.739 |
+| MP3 VBR | 2,686,976 | 65,536 | 0.650 / 0.206 |
+| Ogg Vorbis | 783,684 | 783,684 | 1.393 / 0.792 |
+| Ogg Opus | 914,298 | 914,298 | 3.354 / 3.196 |
 
 The MP3 first jump walks headers across roughly half the file. Its
 repeat uses the sparse index. File size can therefore affect first-jump
@@ -70,8 +70,35 @@ latency considerably on slow storage. The 20 ms comparison is useful for
 sizing a worker queue. It is no real-time guarantee, particularly for
 large metadata, long Ogg pages, contention or blocking I/O.
 
+## Scanning
+
+The release probe's `scan` mode consumes up to 48,000 output frames at
+a time, testing either channel against −60 dBFS. The table gives median
+total time and maximum block time in three runs. The harness checks frame
+counts against full playback and `--verify` compares both boundaries
+with a separate search in the linear PCM.
+
+| Source | Long scan seconds | Worst block ms | Real time × | Short / long RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| WAV | 0.073 | 0.301 | 8436 | 2536 / 2536 |
+| FLAC | 0.334 | 1.563 | 1837 | 2536 / 2536 |
+| MP3 VBR | 0.378 | 1.115 | 1633 | 2376 / 2376 |
+| Ogg Vorbis | 0.627 | 1.972 | 976 | 2856 / 3016 |
+| Ogg Opus | 2.782 | 7.823 | 220 | 2696 / 2696 |
+
+A profile of 72bb029 on the same long WAV put 90.5% of CPU samples in
+`audio.MonoResampler.emit_next`. The sliding window now evaluates both
+channels together and scans can skip interior filter work. Decoding and
+packet validation always run. These files have frequent matches. Very
+quiet, nonzero audio can still require filtering the whole track.
+Opus already outputs 48 kHz. Its packet decoder accounted for most
+of the measured cost, including about 65% in `turn_all` and `read_band`.
+
 ## Accuracy
 
+Full stereo PCM matched 72bb029 byte for byte for all 15 checked-in
+lossy files and the five short benchmark files. The converter also
+matched the first-party mono filters exactly in boundary tests.
 All 110 converted checks had the expected positions and lengths. The
 largest absolute difference was 1.49e-8 (Opus). The other four matched
 exactly. A further 360 jumps on the short mono and stereo inputs matched
