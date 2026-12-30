@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+The `audiofile` Git package now includes the upstream notices alongside its
+MIT license. Applications can redistribute the [notices](audiofile/notices/)
+without fetching the rest of the repository. No decoder or API changes.
+
 ## 0.1.0
 
 Initial release of `audiofile`, a pure Blood library for reading and

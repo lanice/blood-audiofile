@@ -106,7 +106,7 @@
           install -Dm755 probe $out/bin/audiofile-probe
           cmp LICENSE audiofile/LICENSE
           mkdir -p $out/share/doc/audiofile
-          cp -r LICENSE notices $out/share/doc/audiofile/
+          cp -r audiofile/{LICENSE,notices} $out/share/doc/audiofile/
         '';
       };
     in

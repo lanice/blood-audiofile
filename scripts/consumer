@@ -27,6 +27,11 @@ git -C "$root" show "$revision:example/probe.blood" > probe.blood
 blood pkg lock
 blood pkg fetch
 grep -F "$revision" package.lock
+# Verify what a downstream build can actually redistribute from its cache.
+pkg=$(blood pkg info audiofile --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["cache_path"])')
+git -C "$root" archive "$revision:audiofile" LICENSE notices | tar -x -C "$work"
+cmp "$work/LICENSE" "$pkg/LICENSE"
+diff -r "$work/notices" "$pkg/notices"
 # A consumer resolves the transitive graph from the dependency manifest.
 # Check it against the graph tested in the library repository.
 git -C "$root" show "$revision:package.lock" |
