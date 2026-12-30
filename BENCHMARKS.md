@@ -1,7 +1,7 @@
 # Streaming measurements
 
 These are local observations on an Intel Core i7-12700H, NixOS x86_64,
-Blood 0.0.26 release builds at e950154. Files were on a warm local
+Blood 0.0.26 release builds at a00afdf. Files were on a warm local
 filesystem. Startup
 excludes process launch and includes opening the source, initializing the
 decoder and converter, and the first read. A drive that
@@ -50,19 +50,19 @@ columns below are for long inputs. The last column compares both sizes.
 
 | Source | Long file bytes | First audio ms | Worst 960-frame read ms | Real time × | Worst seek + read ms | Short / long RSS KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WAV | 162,201,644 | 0.450 | 0.464 | 536.0 | 0.073 | 2536 / 2536 |
-| FLAC | 46,580,666 | 0.563 | 0.528 | 435.9 | 0.774 | 2536 / 2536 |
-| MP3 VBR | 5,394,652 | 0.589 | 0.517 | 421.3 | 0.650 | 2376 / 2536 |
-| Ogg Vorbis | 2,771,145 | 2.306 | 0.511 | 357.8 | 2.049 | 3016 / 3016 |
-| Ogg Opus | 17,145,437 | 0.653 | 0.528 | 216.0 | 6.812 | 2696 / 2696 |
+| WAV | 162,201,644 | 0.510 | 0.431 | 521.9 | 0.065 | 2536 / 2536 |
+| FLAC | 46,580,666 | 0.395 | 0.500 | 371.8 | 1.290 | 2536 / 2536 |
+| MP3 VBR | 5,394,652 | 0.651 | 0.416 | 352.3 | 0.740 | 2376 / 2536 |
+| Ogg Vorbis | 2,771,145 | 2.608 | 0.346 | 298.6 | 1.367 | 2856 / 3016 |
+| Ogg Opus | 17,145,437 | 0.726 | 0.532 | 208.3 | 6.636 | 2696 / 2696 |
 
 | Midpoint + first 960 frames | First jump fetched bytes | Repeat fetched bytes | First / repeat ms |
 | --- | ---: | ---: | ---: |
-| WAV | 65,536 | 65,536 | 0.073 / 0.048 |
-| FLAC | 720,896 | 720,896 | 0.774 / 0.739 |
-| MP3 VBR | 2,686,976 | 65,536 | 0.650 / 0.206 |
-| Ogg Vorbis | 783,684 | 783,684 | 1.393 / 0.792 |
-| Ogg Opus | 914,298 | 914,298 | 3.354 / 3.196 |
+| WAV | 65,536 | 65,536 | 0.065 / 0.044 |
+| FLAC | 720,896 | 720,896 | 1.290 / 1.184 |
+| MP3 VBR | 2,686,976 | 65,536 | 0.740 / 0.243 |
+| Ogg Vorbis | 783,684 | 783,684 | 1.014 / 0.909 |
+| Ogg Opus | 914,298 | 914,298 | 5.379 / 3.196 |
 
 The MP3 first jump walks headers across roughly half the file. Its
 repeat uses the sparse index. File size can therefore affect first-jump
@@ -80,17 +80,24 @@ with a separate search in the linear PCM.
 
 | Source | Long scan seconds | Worst block ms | Real time × | Short / long RSS KiB |
 | --- | ---: | ---: | ---: | ---: |
-| WAV | 0.073 | 0.301 | 8436 | 2536 / 2536 |
-| FLAC | 0.334 | 1.563 | 1837 | 2536 / 2536 |
-| MP3 VBR | 0.378 | 1.115 | 1633 | 2376 / 2376 |
-| Ogg Vorbis | 0.627 | 1.972 | 976 | 2856 / 3016 |
-| Ogg Opus | 2.782 | 7.823 | 220 | 2696 / 2696 |
+| WAV | 0.077 | 0.582 | 7953 | 2536 / 2536 |
+| FLAC | 0.395 | 1.047 | 1553 | 2536 / 2536 |
+| MP3 VBR | 0.461 | 1.232 | 1336 | 2376 / 2536 |
+| Ogg Vorbis | 0.755 | 2.308 | 811 | 2856 / 3016 |
+| Ogg Opus | 2.878 | 9.212 | 213 | 2696 / 2696 |
 
 A profile of 72bb029 on the same long WAV put 90.5% of CPU samples in
 `audio.MonoResampler.emit_next`. The sliding window now evaluates both
 channels together and scans can skip interior filter work. Decoding and
 packet validation always run. These files have frequent matches. Very
 quiet, nonzero audio can still require filtering the whole track.
+
+Two additional 600 s stereo WAVs (16-bit at 44.1 kHz) illustrate this
+limit. Digital silence took 0.073 s to scan. Low-level noise cycling
+through the integer values −8 through 8 took 1.067 s. Both yielded
+28,800,000 frames with no matches. Silence detection includes filter
+history and lookahead, preserving ringing around an isolated impulse.
+
 Opus already outputs 48 kHz. Its packet decoder accounted for most
 of the measured cost, including about 65% in `turn_all` and `read_band`.
 

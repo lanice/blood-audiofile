@@ -46,9 +46,12 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
   Git consumer and offline Nix checks. SirenSynth 46ef571 uses summaries
   and f07a472 admits one to three files with separate playback capacity.
   Under pressure 150 Scene switches had zero silent frames after onset.
-- a079fb4 removes the extra Ogg PCM buffer. Cache exact digital silence
-  per filter window to bound the cost of tiny scans. Next rerun release
-  timings, checks and the installed comparison on the new pin.
+- a079fb4 removes the extra Ogg PCM buffer. a00afdf checks digital
+  silence once per window. All 32 tests passed uncached in development,
+  release, ASan, UBSan and guard modes. Clean check, lint, release builds,
+  20 byte-identical comparisons, 110 converted seeks and scan verification.
+  See BENCHMARKS.md. Next verify this documentation revision with Nix and
+  the fresh consumer, refresh the snapshot and run the installed comparison.
 
 No implementation blocker. Kernel I/O can delay cancellation and joins.
 For each new revision run the README checks and scripts/consumer before
