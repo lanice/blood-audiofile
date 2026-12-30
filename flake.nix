@@ -36,15 +36,16 @@
             url = "https://github.com/anomalyco/blood/releases/download/v${bloodVersion}/blood-${bloodVersion}-${archive.name}.tar.gz";
             inherit (archive) hash;
           };
-          sourceRoot = ".";
           nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.autoPatchelfHook;
+          # The archive has no top directory. Unpacked in the build directory, it would mix
+          # with stdenv's env-vars, which refers to the whole build environment.
+          dontUnpack = true;
           dontBuild = true;
           dontStrip = true;
           installPhase = ''
             runHook preInstall
-            root=$(dirname "$(find . -name std-store -type d)")
-            mkdir -p $out/bin $out/lib
-            cp -r "$root" $out/lib/blood
+            mkdir -p $out/bin $out/lib/blood
+            tar -xzf $src -C $out/lib/blood
             ln -s $out/lib/blood/blood $out/bin/blood
             runHook postInstall
           '';
