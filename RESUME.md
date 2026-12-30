@@ -21,30 +21,29 @@ fixtures, dummy/disk SDL, a private compositor and offline voice peers.
 - c34200d tightened MP3 preroll errors, 7bdad66 validates extensible
   WAVE and 72a4576 tests shifted granules. 72bb029 passed the fresh Git
   and standalone archive checks. It is the initial Blood timing baseline.
-- Analysis follow-up after 72bb029. A sampled release profile attributed
-  90.5% of 44.1 kHz WAV time to MonoResampler.emit_next. A contiguous
-  stereo window cut full conversion from ~3.8 s to 1.1 s for 613 s WAV.
-  The same 20 files decoded bit-identically. Check, lint and 26 tests
-  passed in development, release and ASan.
-- 74f38f3 adds output-frame scans that decode every block and evaluate
-  only the samples needed for the outer matching span. e950154 adds
-  the release probe and verification. All 30 tests passed uncached in
-  five modes. Independent PCM, 360 jumps, 110 converted seeks and scan
-  spans passed. See BENCHMARKS.md for timings. c8fc89c passed a fresh
-  Git consumer and offline Nix checks. SirenSynth 46ef571 uses summaries
-  and f07a472 admits one to three files with separate playback capacity.
-  Under pressure 150 Scene switches had zero silent frames after onset.
-- a079fb4 removes the extra Ogg PCM buffer. a00afdf checks digital
-  silence once per window. All 32 tests passed uncached in development,
-  release, ASan, UBSan and guard modes. Clean check, lint, release builds,
-  20 byte-identical comparisons, 110 converted seeks and scan verification.
-- 8fb75f9 passed standalone Nix build and checks, fresh Git consumers,
-  512 cancellations under a 24-fd limit, 360 more jumps and the 8.73 h
-  sparse VBR test (50 ms initial jump, 0.23 ms repeat, 2372 KiB RSS).
-  The installed comparison against 72bb029 reduced analysis from 19.69
-  to 3.55 s for 51 minutes of synthetic Tracks, with identical cache
-  entries. See BENCHMARKS.md and SirenSynth docs/audiofile-comparison.md.
-  Opus cost remains dominated by the pinned packet decoder.
+- Analysis follow-up after 72bb029. MonoResampler.emit_next accounted
+  for 90.5% of sampled CPU time on a 44.1 kHz WAV. 3d5b78d shares a
+  contiguous stereo window and 74f38f3 scans output spans without
+  filtering every interior sample. All packets still decode. a079fb4
+  removed the extra Ogg buffer and a00afdf detects silent windows.
+- All 32 tests passed uncached in development, release, ASan, UBSan and
+  guard modes. Clean check, lint and release builds. Full PCM matched
+  72bb029 byte for byte on 20 files. 110 converted seeks and scan spans
+  passed. See BENCHMARKS.md.
+- c0b93b7 passed Nix build and checks, fresh Git consumers, 512 seek
+  cancellations under a 24-fd limit, 360 more jumps and an 8.73 h VBR
+  test (42.7 ms first jump, 0.18 ms repeat, 2372 KiB RSS).
+- SirenSynth 46ef571 uses scan summaries. f07a472 schedules up to three
+  background files separately from playback. 7fbc0f6 fixed a race in
+  the concurrency test. d4ead71 batches cache writes. Against the initial
+  Blood build, paired analysis medians dropped from 17.77 to 3.21 s
+  for 51 minutes and 3.66 to 0.36 s for 100 short Tracks. All cache
+  entries matched. Opus still spends most of its time decoding packets.
+  See SirenSynth docs/audiofile-comparison.md.
+- An independent archive produced the same installed package. All 356
+  Blood and 37 integration tests passed offline, plus Nix checks, 100
+  single-CPU worker trials and five-minute audio, Controller and private
+  voice soaks. No silent frames in 150 switches under analysis load.
 
 No implementation blocker. Kernel I/O can delay cancellation and joins.
 For each new revision run the README checks and scripts/consumer before
