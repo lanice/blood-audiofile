@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5
+
+Build and test with Blood 0.0.29, including its `audio` and `flac` packages.
+No API changes. Blood's FLAC decoder now rejects a file that switches between
+fixed and variable block sizes partway through, which RFC 9639 forbids. Such a
+file fails with `Error.Invalid` at the switch.
+
 ## 0.1.4
 
 Build and test with Blood 0.0.28, including its `audio` and `flac` packages.

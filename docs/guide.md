@@ -28,13 +28,13 @@ Save this as `package.blood` in a new directory. The Git repository is a workspa
 ```blood
 Package {
     name: "player"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     deps: [
         Dep {
             name: "audiofile"
             source: .Git {
                 url: "https://github.com/lanice/blood-audiofile.git"
-                tag: "v0.1.4"
+                tag: "v0.1.5"
                 path: "audiofile"
             }
             caps: [.Fs]
@@ -76,7 +76,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 }
 ```
 
-With Git, Blood 0.0.28 and Clang on `PATH`, run the following, substituting
+With Git, Blood 0.0.29 and Clang on `PATH`, run the following, substituting
 a supported local file for `song.mp3`:
 
 ```sh
