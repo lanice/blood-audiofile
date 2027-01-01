@@ -18,7 +18,7 @@ cd "$work/player"
 cat > package.blood << END
 Package {
     name: "example"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [Dep { name: "audiofile", source: .Git { url: "file://$root", rev: "$revision", path: "audiofile" }, caps: [.Fs] }]
 }
 END

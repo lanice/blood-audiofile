@@ -10,10 +10,10 @@ You can preview a clip or scan a long recording without loading the whole file i
 
 ## Install
 
-From a Blood 0.0.29 project on x86_64 Linux:
+From a Blood 0.0.30 project on x86_64 Linux:
 
 ```sh
-blood pkg add github:lanice/blood-audiofile@v0.1.5 --path audiofile --caps Fs
+blood pkg add github:lanice/blood-audiofile@v0.1.6 --path audiofile --caps Fs
 blood pkg lock
 ```
 

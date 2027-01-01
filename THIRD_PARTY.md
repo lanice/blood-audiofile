@@ -14,7 +14,7 @@ tested graph. The Nix flake pins the compiler archive, nixpkgs and a
 fixed-output hash of the fetched package cache. Checks and release builds
 use the cache offline. The only library grant is filesystem access.
 
-- [Blood 0.0.29](https://github.com/anomalyco/blood/tree/e81cbcb1b714fe58b5f7105029795fb684385674)
+- [Blood 0.0.30](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   supplies the unmodified `flac.Decoder` framed API and
   `audio.PolyphaseResampler` under the [upstream MIT license](audiofile/notices/blood/LICENSE).
   See also Blood's [third-party notices](audiofile/notices/blood/THIRD-PARTY-NOTICES.md),

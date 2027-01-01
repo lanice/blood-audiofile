@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+Build and test with Blood 0.0.30. Its `audio` and `flac` packages are unchanged.
+No decoder or API changes.
+
 ## 0.1.5
 
 Build and test with Blood 0.0.29, including its `audio` and `flac` packages.
